@@ -23,6 +23,7 @@ const DrawingModule = (function () {
   const EXTEND_FACTOR = 60;
   const SAVE_DEBOUNCE_MS = 500;
   const HANDLE_RADIUS = 5;
+  const instances = new Set();
 
   const SINGLE_ANCHOR_TOOLS = ['hline', 'vline', 'hray'];
   const TWO_ANCHOR_TOOLS = ['trendline', 'ray', 'extendedline', 'rectangle', 'circle', 'arrow', 'fib', 'long', 'short', 'measure'];
@@ -430,9 +431,34 @@ function strokeTextC(t, x, y) { ctx.strokeText(t, px(x), px(y)); }
     let lastCommitted = '[]'; // bản chụp của trạng thái hiện tại
     let toastEl = null;
     let toastTimer = null;
+
+    const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const stripTs = (d) => { const { updatedAt, ...r } = d; return JSON.stringify(r); };
+
+// Gắn id + updatedAt cho hình mới/đã sửa, ghi "bia mộ" cho hình đã xoá
+function stampChanges(prevStr) {
+  let prev = [];
+  try { prev = JSON.parse(prevStr) || []; } catch (e) { /* bỏ qua */ }
+  const prevMap = new Map(prev.filter((d) => d && d.id).map((d) => [d.id, stripTs(d)]));
+  const now = Date.now();
+  const seen = new Set();
+  drawings.forEach((d) => {
+    if (!d.id) d.id = uid();
+    seen.add(d.id);
+    if (prevMap.get(d.id) !== stripTs(d)) d.updatedAt = now;
+  });
+  if (!currentSymbol || !hasLocalStore()) return;
+  const key = 'drawings_del:' + currentSymbol;
+  const del = LocalStore.read(key, {}) || {};
+  let changed = false;
+  prevMap.forEach((_, id) => { if (!seen.has(id)) { del[id] = now; changed = true; } });
+  seen.forEach((id) => { if (del[id]) { delete del[id]; changed = true; } }); // hoàn tác việc xoá
+  if (changed) LocalStore.write(key, del);
+}
  
     /** Chốt trạng thái hiện tại thành 1 bước (không làm gì nếu chưa có thay đổi). */
     function commitHistory() {
+      stampChanges(lastCommitted);          // <-- THÊM
       const cur = JSON.stringify(drawings);
       if (cur === lastCommitted) return false;
       undoStack.push(lastCommitted);
@@ -440,16 +466,19 @@ function strokeTextC(t, x, y) { ctx.strokeText(t, px(x), px(y)); }
       redoStack = [];
       lastCommitted = cur;
       showUndoToast();
+      window.dispatchEvent(new CustomEvent('drawing:changed'));   // <-- THÊM
       return true;
     }
  
     function applyHistoryState(str) {
-      drawings = JSON.parse(str);
-      lastCommitted = str;
-      resetInteractionState();
-      toolStartCount = drawings.length; // tránh returnToCursorAfterDraw hiểu nhầm số hình
-      redraw();                         // redraw -> scheduleSave nên tự lưu cục bộ
-    }
+  const before = lastCommitted;
+  drawings = JSON.parse(str);
+  stampChanges(before);                 // hoàn tác/làm lại cũng tính là thay đổi mới
+  lastCommitted = JSON.stringify(drawings);
+  resetInteractionState();
+  toolStartCount = drawings.length;
+  redraw();
+}
  
     function undo() {
       if (isDraggingShape || isDraggingHandle) return false;
@@ -717,6 +746,7 @@ function xToPointInfo(x) {
       resetInteractionState();
       const saved = currentSymbol && hasLocalStore() ? LocalStore.read(drawingsKey(currentSymbol), []) : [];
       drawings = Array.isArray(saved) ? saved : [];
+      drawings.forEach((d) => { if (d && !d.id) { d.id = uid(); d.updatedAt = 1; } }); // hình cũ
       lastSavedStr = JSON.stringify(drawings);
       // Lịch sử hoàn tác thuộc về từng symbol: chỉ xoá khi symbol THỰC SỰ đổi
       if (symbolChanged) {
@@ -3518,6 +3548,7 @@ function createVlinePrimitive() {
       return allDrawingsHidden;
     }
 
+    instances.add({ reload: () => loadForSymbol(currentSymbol) });   // <-- THÊM DÒNG NÀY
     return {
   setTool,
   clearAll,
@@ -3565,5 +3596,6 @@ function createVlinePrimitive() {
     resetToolStyles,
     getMagnetMode,
     setMagnetMode,
+    reloadAll: () => instances.forEach((i) => i.reload()),   // <-- THÊM
   };
 })();

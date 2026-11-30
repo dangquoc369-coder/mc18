@@ -832,10 +832,19 @@ if (performance.now() < suppressFutureUntil) return;
       // Nến cũ hơn: chỉ sửa mảng local, không gọi series.update() (tránh lỗi "Cannot update oldest data").
       const lastLocal = currentCandles[currentCandles.length - 1];
       if (lastLocal && candle.time < lastLocal.time) {
-        const idx = currentCandles.findIndex((c) => c.time === candle.time);
-        if (idx >= 0) currentCandles[idx] = candle;
-        return;
-      }
+  const idx = currentCandles.findIndex((c) => c.time === candle.time);
+  if (idx >= 0) {
+    const old = currentCandles[idx];
+    currentCandles[idx] = {
+      ...candle,
+      open: old.open,
+      high: Math.max(old.high, candle.high),
+      low: Math.min(old.low, candle.low),
+      volume: Math.max(old.volume, candle.volume),
+    };
+  }
+  return;
+}
 
       candleSeries.update({
         time: candle.time,

@@ -260,11 +260,14 @@
       if (!older || older.length === 0) {
         instance.setNoMoreOlder(true);
       } else {
-        instance.prependCandles(older);
-        Store.setPaneCandles(paneId, instance.getCandles());
-        if (older.length < KLINES_LIMIT) {
-          instance.setNoMoreOlder(true);
-        }
+        const before = instance.getCandles().length;
+instance.prependCandles(older);
+const added = instance.getCandles().length - before;
+Store.setPaneCandles(paneId, instance.getCandles());
+// Khung gom luôn ra ít hơn KLINES_LIMIT nên chỉ dừng khi không nối thêm được gì
+if (added === 0 || (!isSyntheticInterval(timeframe) && older.length < KLINES_LIMIT)) {
+  instance.setNoMoreOlder(true);
+}
       }
     } catch (err) {
       console.error(`[${paneId}] Lỗi khi tải thêm nến cũ:`, err);
