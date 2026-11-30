@@ -5,6 +5,37 @@
 const DrawSync = (function () {
   const TOMB_TTL = 90 * 24 * 3600 * 1000;
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+  // ===== Phiên bản hình (PHẢI giống hệt worker) =====
+const stable = (v) => {
+  if (v === undefined) return 'null';
+  if (v === null || typeof v !== 'object') return JSON.stringify(v);
+  if (Array.isArray(v)) return '[' + v.map(stable).join(',') + ']';
+  return '{' + Object.keys(v).sort().filter((k) => v[k] !== undefined)
+    .map((k) => JSON.stringify(k) + ':' + stable(v[k])).join(',') + '}';
+};
+const hash = (s) => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return (h >>> 0).toString(36); };
+const hashOf = (d) => { const { updatedAt, ...r } = d; return hash(stable(r)); };
+const verOf = (d) => (d.updatedAt || 0) + '.' + hashOf(d);
+const isNewer = (r, l) => {
+  const a = r.updatedAt || 0, b = l.updatedAt || 0;
+  return a !== b ? a > b : hashOf(r) > hashOf(l);
+};
+
+// Hình cũ chưa có id: id XÁC ĐỊNH theo nội dung -> mọi máy ra cùng id, không bị nhân đôi
+function fixLegacyIds(list) {
+  let fixed = false;
+  const seen = {};
+  list.forEach((d) => {
+    if (d && !d.id) {
+      const base = 'L' + hashOf(d);
+      const n = (seen[base] = (seen[base] || 0) + 1);
+      d.id = n > 1 ? base + '_' + n : base;
+      d.updatedAt = 1;
+      fixed = true;
+    }
+  });
+  return fixed;
+}
 
   const b64 = (u8) => {
     let s = '';
@@ -56,9 +87,7 @@ const DrawSync = (function () {
     const payload = { app: 'DQDraw', v: 1, ns: LocalStore.ns(), t: Date.now(), drawings: {}, deleted: {} };
     eachSymbol((sym) => {
       const list = LocalStore.read('drawings:' + sym, []) || [];
-      let fixed = false;
-      list.forEach((d) => { if (d && !d.id) { d.id = uid(); d.updatedAt = 1; fixed = true; } });
-      if (fixed) LocalStore.write('drawings:' + sym, list);
+      if (fixLegacyIds(list)) LocalStore.write('drawings:' + sym, list);
       if (list.length) payload.drawings[sym] = list;
       const del = LocalStore.read('drawings_del:' + sym, {}) || {};
       if (Object.keys(del).length) payload.deleted[sym] = del;
@@ -91,17 +120,14 @@ const DrawSync = (function () {
       Object.keys(delR).forEach((id) => { del[id] = Math.max(del[id] || 0, delR[id]); });
 
       const map = new Map();
-      local.forEach((d) => {
-        if (!d) return;
-        if (!d.id) { d.id = uid(); d.updatedAt = 1; }
-        map.set(d.id, d);
-      });
+      fixLegacyIds(local);
+      local.forEach((d) => { if (d) map.set(d.id, d); });
       ((payload.drawings && payload.drawings[sym]) || []).forEach((r) => {
         if (!r || !r.id) return;
         const l = map.get(r.id);
         if (!l) {
           if ((del[r.id] || 0) < (r.updatedAt || 0) || !del[r.id]) { map.set(r.id, r); stat.added++; }
-        } else if ((r.updatedAt || 0) > (l.updatedAt || 0)) {
+        } else if (isNewer(r, l)) {
           map.set(r.id, r); stat.updated++;
         }
       });
@@ -118,44 +144,115 @@ const DrawSync = (function () {
     return stat;
   }
 
-    // ===== TỰ ĐỘNG ĐỒNG BỘ QUA WORKER =====
+    // ===== TỰ ĐỘNG ĐỒNG BỘ QUA WORKER (delta) =====
   const WORKER = 'https://dq-tracker-push.quocngyendanght.workers.dev';
   const AUTO_KEY = 'draw_autosync';
-  let syncing = false, lastSync = 0, pushTimer = null;
+  const SHADOW_KEY = 'draw_sync_shadow'; // { d:{sym:{id:ver}}, t:{sym:{id:ts}} } = phần server đã xác nhận
+  let syncing = false, lastSync = 0, pushTimer = null, changeCounter = 0;
 
   const autoOn = () => LocalStore.read(AUTO_KEY, true) !== false;
   const setStatus = (t) => { const el = document.getElementById('dsAutoMsg'); if (el) el.textContent = t; };
+  const cl = (o) => JSON.parse(JSON.stringify(o));
 
-  async function syncNow({ silent } = {}) {
+  function localDigest() {
+    const rows = [];
+    eachSymbol((sym) => (LocalStore.read('drawings:' + sym, []) || []).forEach((d) => {
+      if (d && d.id) rows.push(sym + '/' + d.id + ':' + verOf(d));
+    }));
+    rows.sort();
+    return hash(rows.join('|')) + '.' + rows.length;
+  }
+
+  // known = trạng thái máy này đang có; push = chỉ phần khác với shadow
+  function buildDelta(full) {
+    flushPanes();
+    const shadow = full ? { d: {}, t: {} } : (LocalStore.read(SHADOW_KEY, null) || { d: {}, t: {} });
+    const knownLocal = { d: {}, t: {} };
+    const push = { drawings: {}, deleted: {} };
+    let pushed = 0;
+    eachSymbol((sym) => {
+      const list = LocalStore.read('drawings:' + sym, []) || [];
+      if (fixLegacyIds(list)) LocalStore.write('drawings:' + sym, list);
+      const sd = (shadow.d || {})[sym] || {};
+      list.forEach((d) => {
+        if (!d || !d.id) return;
+        const v = verOf(d);
+        (knownLocal.d[sym] = knownLocal.d[sym] || {})[d.id] = v;
+        if (sd[d.id] !== v) { (push.drawings[sym] = push.drawings[sym] || []).push(d); pushed++; }
+      });
+      const del = LocalStore.read('drawings_del:' + sym, {}) || {};
+      const st = (shadow.t || {})[sym] || {};
+      Object.keys(del).forEach((id) => {
+        (knownLocal.t[sym] = knownLocal.t[sym] || {})[id] = del[id];
+        if (st[id] !== del[id]) { (push.deleted[sym] = push.deleted[sym] || {})[id] = del[id]; pushed++; }
+      });
+    });
+    return { knownLocal, known: full ? { d: {}, t: {} } : knownLocal, push, pushed };
+  }
+
+  function saveShadow(knownLocal, data) {
+    const sh = { d: cl(knownLocal.d), t: cl(knownLocal.t) };
+    const up = data.upsert || {}, dl = data.deleted || {};
+    Object.keys(up).forEach((sym) => {
+      const m = new Map((LocalStore.read('drawings:' + sym, []) || []).filter(Boolean).map((x) => [x.id, verOf(x)]));
+      up[sym].forEach((r) => {
+        if (m.get(r.id) === verOf(r)) (sh.d[sym] = sh.d[sym] || {})[r.id] = m.get(r.id);
+      });
+    });
+    Object.keys(dl).forEach((sym) => Object.keys(dl[sym]).forEach((id) => {
+      if (sh.d[sym]) delete sh.d[sym][id];
+      (sh.t[sym] = sh.t[sym] || {})[id] = dl[sym][id];
+    }));
+    LocalStore.write(SHADOW_KEY, sh);
+  }
+
+  async function syncNow({ silent, full } = {}) {
     const ns = LocalStore.ns();
     if (ns === 'guest') { if (!silent) setStatus('Cần đăng nhập tài khoản (👤) để đồng bộ.'); return null; }
     if (syncing) return null;
     syncing = true;
+    const counterBefore = changeCounter;
+    let result = null, retryFull = false;
     try {
+      const { known, knownLocal, push, pushed } = buildDelta(!!full);
       const res = await fetch(`${WORKER}/api/drawings`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ deviceId: ns, payload: buildPayload() }),
+        body: JSON.stringify({ deviceId: ns, v: 2, full: !!full, known, push }),
       });
       const data = await res.json().catch(() => null);
       if (!res.ok || !data || !data.ok) throw new Error((data && data.error) || 'HTTP ' + res.status);
-      const st = merge({ ...data.payload, app: 'DQDraw', ns }, false);
+      if (data.v !== 2) throw new Error('Worker chưa được cập nhật (cần deploy bản mới)');
+
+      const st = merge({ app: 'DQDraw', ns, drawings: data.upsert || {}, deleted: data.deleted || {} }, false);
+      saveShadow(knownLocal, data);
       lastSync = Date.now();
-      if (st.added || st.updated || st.removed) DrawingModule.reloadAll(); // vẽ lại ngay, không cần tải lại trang
-      setStatus('Đã đồng bộ lúc ' + new Date().toLocaleTimeString('vi-VN') +
-        (st.added || st.updated || st.removed ? ` (+${st.added} mới, ${st.updated} sửa, ${st.removed} xoá)` : ''));
-      return st;
+      if (st.added || st.updated || st.removed) DrawingModule.reloadAll();
+
+      // Kiểm chứng: sau sync, mã băm của máy phải = mã băm của server
+      if (changeCounter === counterBefore && localDigest() !== data.digest) {
+        if (!full) retryFull = true;                       // lệch -> đồng bộ đầy đủ 1 lần để sửa
+        else setStatus('Cảnh báo: dữ liệu vẫn lệch so với máy chủ, hãy thử "Đồng bộ ngay" lần nữa.');
+      }
+
+      if (!retryFull) {
+        setStatus('Đã đồng bộ lúc ' + new Date().toLocaleTimeString('vi-VN') +
+          ` (↑${pushed} gửi, ↓+${st.added} mới, ${st.updated} sửa, ${st.removed} xoá)`);
+      }
+      result = st;
     } catch (e) {
       console.warn('[DrawSync]', e);
       if (!silent) setStatus('Lỗi đồng bộ: ' + (e.message || e));
-      return null;
     } finally {
       syncing = false;
     }
+    if (retryFull) return syncNow({ silent, full: true });
+    return result;
   }
 
   // Vẽ/sửa/xoá xong 20s -> tự đẩy lên (gộp nhiều thao tác thành 1 lần)
   window.addEventListener('drawing:changed', () => {
+    changeCounter++;
     if (!autoOn()) return;
     clearTimeout(pushTimer);
     pushTimer = setTimeout(() => syncNow({ silent: true }), 20000);
@@ -245,5 +342,5 @@ const DrawSync = (function () {
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mountUI);
   else mountUI();
 
-  return { exportCode, merge, syncNow };
+    return { exportCode, merge, syncNow, fixLegacyIds };
 })();

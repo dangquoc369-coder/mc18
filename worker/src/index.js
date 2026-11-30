@@ -99,8 +99,50 @@ const DRAWINGS_PREFIX = 'drawings_v1:'; // mỗi tài khoản 1 key riêng, khô
 const DRAW_TOMB_TTL_MS = 90 * 24 * 60 * 60 * 1000;
 const DRAW_MAX_BYTES = 4 * 1024 * 1024;
 
-// Gộp 2 payload bản vẽ: theo id, updatedAt mới hơn thắng, "bia mộ" mới hơn thì xoá.
-// Kết quả được sắp xếp cố định để so sánh chuỗi biết có đổi hay không.
+// ===== Helper phiên bản (PHẢI giống hệt draw-sync.js) =====
+function drawStable(v) {
+  if (v === undefined) return 'null';
+  if (v === null || typeof v !== 'object') return JSON.stringify(v);
+  if (Array.isArray(v)) return '[' + v.map(drawStable).join(',') + ']';
+  return '{' + Object.keys(v).sort().filter((k) => v[k] !== undefined)
+    .map((k) => JSON.stringify(k) + ':' + drawStable(v[k])).join(',') + '}';
+}
+function drawHash(s) {
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
+  return (h >>> 0).toString(36);
+}
+function drawHashOf(d) { const { updatedAt, ...r } = d; return drawHash(drawStable(r)); }
+function drawVer(d) { return (d.updatedAt || 0) + '.' + drawHashOf(d); }
+function drawNewer(r, l) {
+  const a = r.updatedAt || 0, b = l.updatedAt || 0;
+  return a !== b ? a > b : drawHashOf(r) > drawHashOf(l);
+}
+function drawDigest(p) {
+  const rows = [];
+  Object.keys(p.drawings || {}).forEach((sym) =>
+    p.drawings[sym].forEach((d) => rows.push(sym + '/' + d.id + ':' + drawVer(d))));
+  rows.sort();
+  return drawHash(rows.join('|')) + '.' + rows.length;
+}
+// Chỉ trả phần máy kia CHƯA có / đang cũ hơn
+function drawDelta(merged, known) {
+  const kd = (known && known.d) || {}, kt = (known && known.t) || {};
+  const upsert = {}, deleted = {};
+  Object.keys(merged.drawings).forEach((sym) => {
+    const k = kd[sym] || {};
+    const out = merged.drawings[sym].filter((d) => k[d.id] !== drawVer(d));
+    if (out.length) upsert[sym] = out;
+  });
+  Object.keys(merged.deleted).forEach((sym) => {
+    const k = kt[sym] || {};
+    const o = {};
+    Object.keys(merged.deleted[sym]).forEach((id) => { if (k[id] !== merged.deleted[sym][id]) o[id] = merged.deleted[sym][id]; });
+    if (Object.keys(o).length) deleted[sym] = o;
+  });
+  return { upsert, deleted };
+}
+
 function mergeDrawPayload(a, b) {
   const out = { drawings: {}, deleted: {} };
   const now = Date.now();
@@ -119,7 +161,7 @@ function mergeDrawPayload(a, b) {
       (Array.isArray(list) ? list : []).forEach((d) => {
         if (!d || typeof d.id !== 'string') return;
         const cur = map.get(d.id);
-        if (!cur || (d.updatedAt || 0) > (cur.updatedAt || 0)) map.set(d.id, d);
+        if (!cur || drawNewer(d, cur)) map.set(d.id, d);   // <-- có tie-break theo hash
       });
     });
     const list = [...map.values()]
@@ -700,23 +742,36 @@ export default {
     }
 
     if (url.pathname === '/api/drawings' && request.method === 'POST') {
-      const text = await request.text();
-      if (text.length > DRAW_MAX_BYTES) return withCors(Response.json({ ok: false, error: 'Dữ liệu quá lớn' }, { status: 413 }));
-      let body;
-      try { body = JSON.parse(text); } catch (err) { return withCors(new Response('JSON không hợp lệ', { status: 400 })); }
-      const { deviceId, payload } = body || {};
-      if (!/^[a-z0-9_]{2,32}$/.test(deviceId || '') || !payload || typeof payload !== 'object') {
-        return withCors(new Response('Payload không hợp lệ', { status: 400 }));
-      }
-      const key = DRAWINGS_PREFIX + deviceId;
-      const base = await readJSON(env.TRACKER_KV, key, { drawings: {}, deleted: {} });
-      const merged = mergeDrawPayload(base, payload);
-      if (JSON.stringify(merged) !== JSON.stringify(mergeDrawPayload(base, {}))) {
-        await writeJSON(env.TRACKER_KV, key, merged); // CHỈ ghi khi thật sự có thay đổi
-      }
-      return jsonNoStore({ ok: true, payload: merged });
+  const text = await request.text();
+  if (text.length > DRAW_MAX_BYTES) return withCors(Response.json({ ok: false, error: 'Dữ liệu quá lớn' }, { status: 413 }));
+  let body;
+  try { body = JSON.parse(text); } catch (err) { return withCors(new Response('JSON không hợp lệ', { status: 400 })); }
+  const deviceId = body && body.deviceId;
+  if (!/^[a-z0-9_]{2,32}$/.test(deviceId || '')) return withCors(new Response('deviceId không hợp lệ', { status: 400 }));
+
+  const key = DRAWINGS_PREFIX + deviceId;
+  const base = await readJSON(env.TRACKER_KV, key, { drawings: {}, deleted: {} });
+  const baseNorm = mergeDrawPayload(base, {});
+
+  // ===== v2: delta sync =====
+  if (body.v === 2) {
+    const push = body.push && typeof body.push === 'object' ? body.push : {};
+    const merged = mergeDrawPayload(baseNorm, push);
+    if (drawStable(merged) !== drawStable(baseNorm)) {
+      await writeJSON(env.TRACKER_KV, key, merged); // CHỈ ghi khi thật sự có thay đổi
     }
-    
+    const { upsert, deleted } = drawDelta(merged, body.full ? null : body.known);
+    return jsonNoStore({ ok: true, v: 2, upsert, deleted, digest: drawDigest(merged) });
+  }
+
+  // ===== v1 (tương thích bản cũ) =====
+  const payload = body.payload;
+  if (!payload || typeof payload !== 'object') return withCors(new Response('Payload không hợp lệ', { status: 400 }));
+  const merged = mergeDrawPayload(base, payload);
+  if (drawStable(merged) !== drawStable(baseNorm)) await writeJSON(env.TRACKER_KV, key, merged);
+  return jsonNoStore({ ok: true, payload: merged });
+}
+
     return withCors(new Response('Not found', { status: 404 }));
   },
 

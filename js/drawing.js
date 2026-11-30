@@ -744,9 +744,16 @@ function xToPointInfo(x) {
       const symbolChanged = next !== currentSymbol;
       currentSymbol = next;
       resetInteractionState();
-      const saved = currentSymbol && hasLocalStore() ? LocalStore.read(drawingsKey(currentSymbol), []) : [];
+            const saved = currentSymbol && hasLocalStore() ? LocalStore.read(drawingsKey(currentSymbol), []) : [];
       drawings = Array.isArray(saved) ? saved : [];
-      drawings.forEach((d) => { if (d && !d.id) { d.id = uid(); d.updatedAt = 1; } }); // hình cũ
+      const before = JSON.stringify(drawings);
+      if (typeof DrawSync !== 'undefined' && DrawSync.fixLegacyIds) {
+        DrawSync.fixLegacyIds(drawings);              // id xác định, giống nhau trên mọi máy
+      } else {
+        drawings.forEach((d) => { if (d && !d.id) { d.id = uid(); d.updatedAt = 1; } });
+      }
+      lastSavedStr = before;                          // để id mới được ghi xuống ngay
+      flushSave();
       lastSavedStr = JSON.stringify(drawings);
       // Lịch sử hoàn tác thuộc về từng symbol: chỉ xoá khi symbol THỰC SỰ đổi
       if (symbolChanged) {
@@ -3548,7 +3555,17 @@ function createVlinePrimitive() {
       return allDrawingsHidden;
     }
 
-    instances.add({ reload: () => loadForSymbol(currentSymbol) });   // <-- THÊM DÒNG NÀY
+        instances.add({
+      reload: function r() {
+        // Đang vẽ/kéo hình thì chờ, không huỷ thao tác của người dùng
+        if (currentTool !== 'cursor' || isDraggingShape || isDraggingHandle || dragStart ||
+            pendingThirdPoint || pendingTouchPlacement || touchAnchors.length || pathPts.length) {
+          setTimeout(r, 1500);
+          return;
+        }
+        loadForSymbol(currentSymbol);
+      },
+    });
     return {
   setTool,
   clearAll,
