@@ -232,6 +232,12 @@ const MaSignalModule = (function () {
     let pos = null;
     let reArm = false; // vừa bị quét SL -> vào lệnh theo phe MACD hiện tại (cùng hoặc ngược lệnh cũ)
 
+    const tfSec = tfSeconds(cfg.trailTf);
+const trailStart =
+  cfg.exitMode === 'trail' && trailSeries && trailSeries !== candles && trailSeries.length
+    ? trailSeries[0].time + tfSec   // trước mốc này không thể trailing -> không vào lệnh
+    : null;
+
     const finish = (p, idx, price, reason) => {
       p.exitIdx = idx;
       p.exitPrice = price;
@@ -298,6 +304,7 @@ const MaSignalModule = (function () {
       if (dir === 0) continue;
       const isReentry = !flipBuy && !flipSell;
 
+      if (trailStart !== null && bar.time < trailStart) continue;
       const entry = next.open;
       let sl;
       if (cfg.slMode === 'atr') {
