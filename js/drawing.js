@@ -309,6 +309,24 @@ function fillTextC(t, x, y) { ctx.fillText(t, px(x), px(y)); }
 function strokeTextC(t, x, y) { ctx.strokeText(t, px(x), px(y)); }
 
     let currentTool = 'cursor';
+    // ===== Chống crosshair của chart bị kẹt sau khi vẽ bằng cảm ứng =====
+let suppressChartMouseUntil = 0;
+const killChartCrosshair = () => { try { chart.clearCrosshairPosition(); } catch (e) { /* bỏ qua */ } };
+
+function afterTouchDraw() {
+  suppressChartMouseUntil = Date.now() + 700;      // nuốt sự kiện chuột giả trong 0,7s
+  killChartCrosshair();
+  requestAnimationFrame(killChartCrosshair);
+  [60, 200, 450, 800].forEach((ms) => setTimeout(killChartCrosshair, ms));
+}
+
+['mousemove', 'mousedown', 'mouseup', 'mouseover', 'click'].forEach((ev) =>
+  container.addEventListener(ev, (e) => {
+    if (Date.now() >= suppressChartMouseUntil) return;
+    if (e.target === canvas || (e.target.closest && e.target.closest('.dtv-tb, .dtv-undo-toast'))) return;
+    e.stopPropagation();   // pha capture ở container -> chart không nhận được
+  }, true)
+);
     let drawings = [];
 
     let defaultStyle = (hasLocalStore() && LocalStore.read('drawing_default_style', null)) || { color: null, width: 1 };
@@ -824,6 +842,7 @@ function xToPointInfo(x) {
       commitHistory();
       const created = drawings.length > toolStartCount;
       setTool('cursor');
+      if (wasTouch) afterTouchDraw();          // <-- THÊM
       if (created) {
         // Giống TradingView: vẽ xong thì chọn luôn hình đó và hiện toolbar cài đặt
         selectedDrawingIndex = drawings.length - 1;
