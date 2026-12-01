@@ -292,16 +292,23 @@ const BreakoutModule = (function () {
         const ctx = scope.context;
         const hr = scope.horizontalPixelRatio;
         const vr = scope.verticalPixelRatio;
+        const crispPx = (w) => Math.max(1, Math.round(w * hr));
+        const snapV = (v, wPx) => (wPx % 2 === 1 ? Math.floor(v) + 0.5 : Math.round(v));
+        const lw = crispPx(st.lineWidth);
+        const curW = lw;
         const X = (i) => {
-          const x = ts.logicalToCoordinate(i);
-          return x === null ? null : x * hr;
-        };
-        const Y = (p) => {
-          const y = series.priceToCoordinate(p);
-          return y === null ? null : y * vr;
-        };
-        const lw = Math.max(1, Math.round(st.lineWidth * hr));
-        const dash = [4 * hr, 4 * hr];
+        const x = ts.logicalToCoordinate(i);
+        return x === null ? null : snapV(x * hr, curW);
+};
+const Y = (p) => {
+  const y = series.priceToCoordinate(p);
+  return y === null ? null : snapV(y * vr, curW);
+};
+const dash = [4 * hr, 4 * hr];
+
+ctx.save();
+ctx.lineJoin = 'round';
+ctx.lineCap = 'butt';
 
         ctx.save();
         ctx.lineJoin = 'round';
@@ -390,7 +397,7 @@ const BreakoutModule = (function () {
                 ctx.textAlign = 'left';
                 ctx.textBaseline = 'middle';
                 ctx.fillStyle = win ? st.tpColor : st.slColor;
-                ctx.fillText(txt, x1 + 7 * hr, yX + (win ? -7 : 7) * vr);
+                ctx.fillText(txt, Math.round(x1 + 7 * hr), Math.round(yX + (win ? -7 : 7) * vr));
               }
             }
           }
@@ -435,7 +442,7 @@ const BreakoutModule = (function () {
               ctx.fillStyle = '#ffffff';
               ctx.textAlign = 'center';
               ctx.textBaseline = 'middle';
-              ctx.fillText(text, x0, cy + 0.5 * vr);
+              ctx.fillText(text, Math.round(x0), Math.round(cy + 0.5 * vr));
             }
           }
         });
@@ -641,15 +648,23 @@ const BreakoutModule = (function () {
       }
 
       // Khung trailing: lớn hơn khung vào lệnh -> nến tải riêng; ngược lại dùng chính nến entry
-      let trailSeries = null;
-      if (CONFIG.exitMode === 'trail') {
-        if (needsExternalTrail(CONFIG, timeframe)) {
-          trailSeries = trailCandlesRaw && trailCandlesRaw.length ? trailCandlesRaw : null; // chưa tải xong -> tạm chưa trailing
-        } else {
-          trailSeries = entryCandles;
-        }
-      }
-      const trailLookup = trailSeries ? makeLookup(trailSeries) : null;
+let trailSeries = null;
+let trailStart = null; // trước mốc này chưa có nến khung trailing -> không vào lệnh
+if (CONFIG.exitMode === 'trail') {
+  if (needsExternalTrail(CONFIG, timeframe)) {
+    if (trailCandlesRaw && trailCandlesRaw.length) {
+      trailSeries = trailCandlesRaw;
+      trailStart = trailSeries[0].time + tfSeconds(CONFIG.trailTf);
+    } else {
+      // Nến khung trailing chưa tải xong -> chưa hiện gì
+      clearOutputs();
+      return;
+    }
+  } else {
+    trailSeries = entryCandles;
+  }
+}
+const trailLookup = trailSeries ? makeLookup(trailSeries) : null;
 
       // Phe MACD (chỉ tính khi bật "đóng lệnh khi MACD đổi phe")
       const bull =
@@ -698,6 +713,8 @@ const BreakoutModule = (function () {
           }
         }
 
+        // Đoạn chart nằm trước vùng nến khung trailing đã tải -> không có tín hiệu
+if (trailStart !== null && bar.time < trailStart) continue;
         // 4) Tín hiệu breakout
         const htfCount = htfAlign(bar.time);
         const zone = computeBreakoutZone(htfSeries, htfCount);

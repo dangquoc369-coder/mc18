@@ -13,6 +13,13 @@
  *   - Trend tham khảo (7 khung) dời ra SAU 1.5s lúc khởi động, debounce 0.8s khi
  *     đổi symbol -> không tranh băng thông với chart chính.
  *
+ * NẾN TRAILING (Breakout + MA Tự Co Giãn):
+ *   - Khi khung trailing LỚN hơn khung vào lệnh thì tải nến khung trailing riêng.
+ *   - Kéo chart sang trái -> tải thêm nến entry, rồi tải thêm nến trailing cho phủ
+ *     tới nến entry cũ nhất (extendTrailHistory) để lệnh cũ vẫn hiện đủ trailing.
+ *   - Làm mới mỗi 60s theo kiểu GỘP (merge): giữ phần lịch sử cũ đã nối thêm.
+ *   - Đổi symbol / khung giờ: xoá nến trailing cũ ngay -> chưa load xong thì chưa hiện lệnh.
+ *
  * Các phần cũ giữ nguyên: tải thêm lịch sử khi kéo trái, cảnh báo giá
  * ('price:update' -> Store -> 'pane:priceChanged' -> AlertsModule), thông báo
  * tín hiệu BUY/SELL mới ('pane:newSignal').
@@ -26,8 +33,10 @@
   const trendRefInstances = {}; // paneId -> TrendReferenceModule instance
   const trendRefTimers = {}; // paneId -> timeout id (tải trend tham khảo trễ)
   const trailTimers = {}; // paneId -> interval id (làm mới nến khung trailing của chế độ MA)
-  const bkTrailTimers = {}; 
-  const bkTrailKeys = {};
+  const trailKeys = {}; // paneId -> khoá cấu hình nến trailing MA đang tải
+  const bkTrailTimers = {}; // paneId -> interval id (làm mới nến khung trailing của Breakout)
+  const bkTrailKeys = {}; // paneId -> khoá cấu hình nến trailing Breakout đang tải
+  const trailNoMore = {}; // `${paneId}|${symbol}|${trailTf}` -> true khi server hết nến trailing cũ
 
   window.PaneRegistry = {
     get(paneId) {
@@ -151,12 +160,25 @@
     await loadPaneAll(paneId, instance);
   }
 
+  /** Dừng làm mới + xoá nến khung trailing (Breakout và MA) của pane. */
+  function resetTrailState(paneId, instance) {
+    clearInterval(bkTrailTimers[paneId]);
+    delete bkTrailTimers[paneId];
+    delete bkTrailKeys[paneId];
+    clearInterval(trailTimers[paneId]);
+    delete trailTimers[paneId];
+    delete trailKeys[paneId];
+    if (instance.setBreakoutTrailCandles) instance.setBreakoutTrailCandles(null);
+    if (instance.setMaTrailCandles) instance.setMaTrailCandles(null);
+  }
+
   async function onPaneSymbolOrTimeframeChanged({ paneId }) {
     const instance = paneInstances[paneId];
     if (!instance || !Store.getPane(paneId)) return;
 
     closePaneChartSockets(paneId);
-    delete bkTrailKeys[paneId];
+    // Nến trailing của symbol/khung cũ không còn dùng được: xoá ngay để chưa load xong thì chưa hiện lệnh
+    resetTrailState(paneId, instance);
 
     // KHÔNG clearData() ngay: giữ chart cũ hiển thị trong lúc tải (cảm giác
     // nhanh hơn). clearData() được gọi ngay trước khi nạp dữ liệu mới.
@@ -261,13 +283,15 @@
         instance.setNoMoreOlder(true);
       } else {
         const before = instance.getCandles().length;
-instance.prependCandles(older);
-const added = instance.getCandles().length - before;
-Store.setPaneCandles(paneId, instance.getCandles());
-// Khung gom luôn ra ít hơn KLINES_LIMIT nên chỉ dừng khi không nối thêm được gì
-if (added === 0 || (!isSyntheticInterval(timeframe) && older.length < KLINES_LIMIT)) {
-  instance.setNoMoreOlder(true);
-}
+        instance.prependCandles(older);
+        const added = instance.getCandles().length - before;
+        Store.setPaneCandles(paneId, instance.getCandles());
+        // Khung gom luôn ra ít hơn KLINES_LIMIT nên chỉ dừng khi không nối thêm được gì
+        if (added === 0 || (!isSyntheticInterval(timeframe) && older.length < KLINES_LIMIT)) {
+          instance.setNoMoreOlder(true);
+        }
+        // Nến entry đã lùi xa hơn -> tải thêm nến trailing cho phủ tới đó
+        await extendTrailHistory(paneId, instance, symbol, timeframe);
       }
     } catch (err) {
       console.error(`[${paneId}] Lỗi khi tải thêm nến cũ:`, err);
@@ -306,7 +330,7 @@ if (added === 0 || (!isSyntheticInterval(timeframe) && older.length < KLINES_LIM
     scheduleTrendRefLoad(paneId, 1500); // nhường băng thông cho chart chính trước
   }
 
-    async function loadTrendReferenceData(paneId, instance, symbol) {
+  async function loadTrendReferenceData(paneId, instance, symbol) {
     closeAllTrendRefKlineSockets(paneId);
     const roles = Object.keys(TrendReferenceModule.ROLE_INTERVAL);
     const queue = roles.slice();
@@ -397,82 +421,248 @@ if (added === 0 || (!isSyntheticInterval(timeframe) && older.length < KLINES_LIM
     }
   }
 
-
-  async function syncBreakoutTrail(paneId, instance, pane) {
-  const cfg = instance.getBreakoutSettings();
-  const active = (pane.signalMode || 'breakout') === 'breakout' && !!pane.breakoutVisible;
-  if (!active || !BreakoutModule.needsExternalTrail(cfg, pane.timeframe)) {
-    clearInterval(bkTrailTimers[paneId]);
-    delete bkTrailTimers[paneId];
-    delete bkTrailKeys[paneId];
-    instance.setBreakoutTrailCandles(null);
-    return;
-  }
-  const { symbol, timeframe } = pane;
-  const trailTf = cfg.trailTf;
-  const key = `${symbol}|${timeframe}|${trailTf}`;
-  if (bkTrailKeys[paneId] === key) return; // đã/đang tải đúng cấu hình này
-  bkTrailKeys[paneId] = key;
-  clearInterval(bkTrailTimers[paneId]);
-
-  const load = async () => {
-    const cur = Store.getPane(paneId);
-    if (!cur || cur.symbol !== symbol || cur.timeframe !== timeframe) return;
-    try {
-      const candles = await fetchKlines(symbol, trailTf, KLINES_LIMIT);
-      const again = Store.getPane(paneId);
-      if (!again || again.symbol !== symbol || again.timeframe !== timeframe) return;
-      instance.setBreakoutTrailCandles(candles);
-    } catch (err) {
-      console.error(`[${paneId}] Lỗi khi tải nến khung trailing breakout (${trailTf}):`, err);
-    }
-  };
-
-  await load();
-  if (bkTrailKeys[paneId] === key) {
-    clearInterval(bkTrailTimers[paneId]);
-    bkTrailTimers[paneId] = setInterval(load, 60000);
-  }
-}
+  /* ===================== NẾN KHUNG TRAILING ===================== */
 
   /**
-   * Chế độ "MA Tự Co Giãn" + Trailing: cần nến của khung trailing khi khung đó LỚN hơn khung vào lệnh.
-   * Tải 1 lần rồi làm mới mỗi 60 giây (chỉ dùng nến đã đóng nên không cần realtime).
+   * Khung trailing là khung TỔNG HỢP (vd H6, H8) và là bội số của khung entry (vd entry H2)
+   * -> không cần tải gì từ server: gộp thẳng từ nến entry đang có (cùng cách gộp tvAggregate ở server).
+   * Trả về độ dài khung trailing (giây) nếu gộp được, ngược lại 0 (dùng cách tải như cũ).
    */
-  async function syncMaTrail(paneId, instance, pane) {
-    clearInterval(trailTimers[paneId]);
-    delete trailTimers[paneId];
- 
-    const cfg = instance.getMaSignalConfig();
-    const active = (pane.signalMode || 'breakout') === 'ma' && !!pane.breakoutVisible;
-    if (!active || !MaSignalModule.needsExternalTrail(cfg, pane.timeframe)) {
-      instance.setMaTrailCandles(null);
+  function trailAggMult(entryTf, trailTf, Mod) {
+    const a = Mod.tfSeconds(entryTf);
+    const b = Mod.tfSeconds(trailTf);
+    if (!a || !b || b <= a || b % a !== 0) return 0;
+    return isSyntheticInterval(trailTf) ? b : 0;
+  }
+
+  /** Gộp nến entry thành nến khung lớn (mốc = floor(time / mult) * mult). Bỏ nến đầu nếu thiếu dữ liệu đầu nến. */
+  function buildAggTrail(candles, mult) {
+    if (!candles || !candles.length) return null;
+    const groups = new Map();
+    for (const c of candles) {
+      const bucket = Math.floor(c.time / mult) * mult;
+      const g = groups.get(bucket);
+      if (!g) {
+        groups.set(bucket, { time: bucket, open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume || 0 });
+      } else {
+        if (c.high > g.high) g.high = c.high;
+        if (c.low < g.low) g.low = c.low;
+        g.close = c.close;
+        g.volume += c.volume || 0;
+      }
+    }
+    const arr = [...groups.values()].sort((x, y) => x.time - y.time);
+    if (arr.length && candles[0].time > arr[0].time) arr.shift(); // nến gộp đầu tiên chưa đủ dữ liệu
+    return arr.length ? arr : null;
+  }
+
+  /**
+   * Chế độ "Breakout" + Trailing: cần nến của khung trailing khi khung đó LỚN hơn khung vào lệnh.
+   * Tải 1 lần (thay hẳn) rồi làm mới mỗi 60 giây theo kiểu gộp (giữ phần lịch sử cũ đã nối thêm).
+   */
+  async function syncBreakoutTrail(paneId, instance, pane) {
+    const cfg = instance.getBreakoutSettings();
+    const active = (pane.signalMode || 'breakout') === 'breakout' && !!pane.breakoutVisible;
+    if (!active || !BreakoutModule.needsExternalTrail(cfg, pane.timeframe)) {
+      clearInterval(bkTrailTimers[paneId]);
+      delete bkTrailTimers[paneId];
+      delete bkTrailKeys[paneId];
+      instance.setBreakoutTrailCandles(null);
       return;
     }
- 
+
     const { symbol, timeframe } = pane;
     const trailTf = cfg.trailTf;
-    const load = async () => {
+    const key = `${symbol}|${timeframe}|${trailTf}`;
+    if (bkTrailKeys[paneId] === key) return; // đã/đang tải đúng cấu hình này
+    bkTrailKeys[paneId] = key;
+    clearInterval(bkTrailTimers[paneId]);
+    instance.setBreakoutTrailCandles(null); // đổi khung trailing: bỏ nến khung cũ, chưa load xong thì chưa hiện
+
+    // Khung tổng hợp là bội số của khung entry: gộp từ nến entry, không tải gì thêm
+    const aggMult = trailAggMult(timeframe, trailTf, BreakoutModule);
+    if (aggMult) {
+      const refresh = () => {
+        if (bkTrailKeys[paneId] !== key || !isPaneCurrent(paneId, symbol, timeframe)) return;
+        instance.setBreakoutTrailCandles(buildAggTrail(instance.getCandles(), aggMult));
+      };
+      refresh();
+      bkTrailTimers[paneId] = setInterval(refresh, 15000); // nến entry mới/nối thêm -> gộp lại (tính tại chỗ, rất nhẹ)
+      return;
+    }
+
+    const load = async (merge) => {
       const cur = Store.getPane(paneId);
       if (!cur || cur.symbol !== symbol || cur.timeframe !== timeframe) return;
+      if (bkTrailKeys[paneId] !== key) return; // cấu hình đã đổi trong lúc chờ
       try {
         const candles = await fetchKlines(symbol, trailTf, KLINES_LIMIT);
         const again = Store.getPane(paneId);
         if (!again || again.symbol !== symbol || again.timeframe !== timeframe) return;
-        instance.setMaTrailCandles(candles);
+        if (bkTrailKeys[paneId] !== key) return;
+        if (merge) instance.mergeBreakoutTrailCandles(candles);
+        else instance.setBreakoutTrailCandles(candles);
+      } catch (err) {
+        console.error(`[${paneId}] Lỗi khi tải nến khung trailing breakout (${trailTf}):`, err);
+      }
+    };
+
+    await load(false); // lần đầu / đổi cấu hình: thay hẳn
+    if (bkTrailKeys[paneId] !== key) return;
+
+    // Kéo chart sang trái trước khi nến trailing về xong -> bù ngay
+    await extendTrailHistory(paneId, instance, symbol, timeframe);
+    if (bkTrailKeys[paneId] !== key) return;
+
+    clearInterval(bkTrailTimers[paneId]);
+    bkTrailTimers[paneId] = setInterval(() => load(true), 60000); // làm mới: gộp
+  }
+
+  /**
+   * Chế độ "MA Tự Co Giãn" + Trailing: cần nến của khung trailing khi khung đó LỚN hơn khung vào lệnh.
+   * Tải 1 lần (thay hẳn) rồi làm mới mỗi 60 giây theo kiểu gộp (chỉ dùng nến đã đóng nên không cần realtime).
+   */
+  async function syncMaTrail(paneId, instance, pane) {
+    clearInterval(trailTimers[paneId]);
+    delete trailTimers[paneId];
+
+    const cfg = instance.getMaSignalConfig();
+    const active = (pane.signalMode || 'breakout') === 'ma' && !!pane.breakoutVisible;
+    if (!active || !MaSignalModule.needsExternalTrail(cfg, pane.timeframe)) {
+      delete trailKeys[paneId];
+      instance.setMaTrailCandles(null);
+      return;
+    }
+
+    const { symbol, timeframe } = pane;
+    const trailTf = cfg.trailTf;
+    const key = `${symbol}|${timeframe}|${trailTf}`;
+    const keyChanged = trailKeys[paneId] !== key;
+    trailKeys[paneId] = key;
+    if (keyChanged) instance.setMaTrailCandles(null); // đổi khung trailing: bỏ nến khung cũ
+
+    // Khung tổng hợp là bội số của khung entry: gộp từ nến entry, không tải gì thêm
+    const aggMult = trailAggMult(timeframe, trailTf, MaSignalModule);
+    if (aggMult) {
+      const refresh = () => {
+        if (trailKeys[paneId] !== key || !isPaneCurrent(paneId, symbol, timeframe)) return;
+        instance.setMaTrailCandles(buildAggTrail(instance.getCandles(), aggMult));
+      };
+      refresh();
+      trailTimers[paneId] = setInterval(refresh, 15000);
+      return;
+    }
+
+    const load = async (merge) => {
+      const cur = Store.getPane(paneId);
+      if (!cur || cur.symbol !== symbol || cur.timeframe !== timeframe) return;
+      if (trailKeys[paneId] !== key) return;
+      try {
+        const candles = await fetchKlines(symbol, trailTf, KLINES_LIMIT);
+        const again = Store.getPane(paneId);
+        if (!again || again.symbol !== symbol || again.timeframe !== timeframe) return;
+        if (trailKeys[paneId] !== key) return;
+        if (merge) instance.mergeMaTrailCandles(candles);
+        else instance.setMaTrailCandles(candles);
       } catch (err) {
         console.error(`[${paneId}] Lỗi khi tải nến khung trailing (${trailTf}):`, err);
       }
     };
- 
-    await load();
-    const cur = Store.getPane(paneId);
-    if (cur && cur.symbol === symbol && cur.timeframe === timeframe) {
-      clearInterval(trailTimers[paneId]);
-      trailTimers[paneId] = setInterval(load, 60000);
+
+    await load(keyChanged ? false : true); // cùng cấu hình: gộp để không mất lịch sử đã nối thêm
+    if (trailKeys[paneId] !== key) return;
+
+    await extendTrailHistory(paneId, instance, symbol, timeframe);
+    if (trailKeys[paneId] !== key) return;
+
+    clearInterval(trailTimers[paneId]);
+    trailTimers[paneId] = setInterval(() => load(true), 60000);
+  }
+
+  /**
+   * Sau khi nến entry được nối thêm: nếu nến trailing chưa phủ tới nến entry cũ nhất
+   * thì tải thêm nến trailing cũ hơn (mỗi lần tối đa KLINES_LIMIT nến).
+   */
+  const trailExtending = {}; // `${paneId}|${symbol}|${trailTf}` -> đang có vòng tải thêm chạy
+  const MAX_TRAIL_EXTEND_STEPS = 8; // số đợt tải tối đa cho mỗi lần gọi (khung gom ra ít nến mỗi đợt)
+
+  /**
+   * Tải 1 đợt nến trailing cũ hơn. Trả về:
+   *   'more' = đã nối thêm nhưng vẫn chưa phủ tới nến entry cũ nhất -> nên tải tiếp
+   *   'done' = đã phủ đủ / hết dữ liệu / bị huỷ
+   */
+  async function extendTrailOnce(paneId, instance, symbol, timeframe) {
+    const pane = Store.getPane(paneId);
+    if (!pane || !pane.breakoutVisible) return 'done';
+
+    const isMa = (pane.signalMode || 'breakout') === 'ma';
+    const cfg = isMa ? instance.getMaSignalConfig() : instance.getBreakoutSettings();
+    const Mod = isMa ? MaSignalModule : BreakoutModule;
+    if (!Mod.needsExternalTrail(cfg, timeframe)) return 'done';
+
+    const trailTf = cfg.trailTf;
+    const noMoreKey = `${paneId}|${symbol}|${trailTf}`;
+    if (trailNoMore[noMoreKey]) return 'done';
+
+    const trail = isMa ? instance.getMaTrailCandles() : instance.getBreakoutTrailCandles();
+    const entry = instance.getCandles();
+    if (!trail || !trail.length || !entry.length) return 'done'; // chưa tải lần đầu: syncXxxTrail lo
+
+    // Đã phủ tới nến entry cũ nhất -> không cần tải
+    if (trail[0].time + Mod.tfSeconds(trailTf) <= entry[0].time) return 'done';
+
+    try {
+      const older = await fetchKlines(symbol, trailTf, KLINES_LIMIT, trail[0].time * 1000 - 1);
+      if (!isPaneCurrent(paneId, symbol, timeframe)) return 'done';
+      // Đổi khung trailing trong lúc chờ -> bỏ kết quả
+      const nowCfg = isMa ? instance.getMaSignalConfig() : instance.getBreakoutSettings();
+      if (nowCfg.trailTf !== trailTf) return 'done';
+
+      const added = isMa
+        ? instance.prependMaTrailCandles(older)
+        : instance.prependBreakoutTrailCandles(older);
+      if (!older || !older.length || added === 0) {
+        trailNoMore[noMoreKey] = true; // server không còn nến cũ hơn
+        return 'done';
+      }
+      return 'more';
+    } catch (err) {
+      console.error(`[${paneId}] Lỗi khi tải thêm nến trailing (${trailTf}):`, err);
+      return 'done';
     }
   }
- 
+
+  /**
+   * Tải nến trailing cũ hơn LẶP LẠI cho tới khi phủ tới nến entry cũ nhất
+   * (hoặc hết dữ liệu / đủ MAX_TRAIL_EXTEND_STEPS đợt).
+   * Khung trailing phải gom từ nến nhỏ (vd H6, H8) mỗi đợt ra ít nến, 1 đợt không đủ phủ chart entry.
+   */
+  async function extendTrailHistory(paneId, instance, symbol, timeframe) {
+    const pane = Store.getPane(paneId);
+    if (!pane || !pane.breakoutVisible) return;
+    const isMa = (pane.signalMode || 'breakout') === 'ma';
+    const cfg = isMa ? instance.getMaSignalConfig() : instance.getBreakoutSettings();
+    // Khung gộp được từ nến entry: nến entry vừa nối thêm -> gộp lại ngay, không gọi server
+    const aggMult = trailAggMult(timeframe, cfg.trailTf, isMa ? MaSignalModule : BreakoutModule);
+    if (aggMult) {
+      const agg = buildAggTrail(instance.getCandles(), aggMult);
+      if (isMa) instance.setMaTrailCandles(agg);
+      else instance.setBreakoutTrailCandles(agg);
+      return;
+    }
+    const guardKey = `${paneId}|${symbol}|${cfg.trailTf}`;
+    if (trailExtending[guardKey]) return; // đã có 1 vòng tải đang chạy cho khung này
+    trailExtending[guardKey] = true;
+    try {
+      for (let i = 0; i < MAX_TRAIL_EXTEND_STEPS; i++) {
+        const r = await extendTrailOnce(paneId, instance, symbol, timeframe);
+        if (r !== 'more') break;
+      }
+    } finally {
+      delete trailExtending[guardKey];
+    }
+  }
+
   async function onBreakoutConfigChanged({ paneId }) {
     if (paneId) {
       const instance = paneInstances[paneId];

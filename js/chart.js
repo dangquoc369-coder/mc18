@@ -2045,6 +2045,57 @@ function setupPinchZoom(container) {
   persistIndicatorPrefs();
   EventBus.emit('pane:breakoutConfigChanged', { paneId });
 }
+
+// ---- Nến trailing của Breakout ----
+function getBreakoutTrailCandles() {
+  return breakoutTrailCandles ? breakoutTrailCandles.slice() : null;
+}
+
+/** Nối nến cũ hơn vào đầu. Trả về số nến thực sự thêm được. */
+function prependBreakoutTrailCandles(older) {
+  if (!older || !older.length) return 0;
+  const cur = breakoutTrailCandles || [];
+  const first = cur.length ? cur[0].time : Infinity;
+  const add = older.filter((c) => c.time < first).sort((a, b) => a.time - b.time);
+  if (!add.length) return 0;
+  breakoutTrailCandles = add.concat(cur);
+  scheduleRecompute(false);
+  return add.length;
+}
+
+/** Làm mới nến mới nhất nhưng GIỮ phần lịch sử cũ đã nối thêm. */
+function mergeBreakoutTrailCandles(latest) {
+  if (!latest || !latest.length) return;
+  const first = latest[0].time;
+  const keep = (breakoutTrailCandles || []).filter((c) => c.time < first);
+  breakoutTrailCandles = keep.concat(latest);
+  scheduleRecompute(false);
+}
+
+// ---- Nến trailing của MA Tự Co Giãn (tương tự) ----
+function getMaTrailCandles() {
+  return maTrailCandles ? maTrailCandles.slice() : null;
+}
+
+function prependMaTrailCandles(older) {
+  if (!older || !older.length) return 0;
+  const cur = maTrailCandles || [];
+  const first = cur.length ? cur[0].time : Infinity;
+  const add = older.filter((c) => c.time < first).sort((a, b) => a.time - b.time);
+  if (!add.length) return 0;
+  maTrailCandles = add.concat(cur);
+  scheduleRecompute(false);
+  return add.length;
+}
+
+function mergeMaTrailCandles(latest) {
+  if (!latest || !latest.length) return;
+  const first = latest[0].time;
+  const keep = (maTrailCandles || []).filter((c) => c.time < first);
+  maTrailCandles = keep.concat(latest);
+  scheduleRecompute(false);
+}
+
     function setBreakoutTrailCandles(candles) {
   breakoutTrailCandles = candles && candles.length ? candles.slice() : null;
   scheduleRecompute(false);
@@ -2312,6 +2363,12 @@ function setupPinchZoom(container) {
       setMaTrailCandles,
       getSeries: () => candleSeries,   // MỚI
       getChart: () => chart,           // MỚI
+      getBreakoutTrailCandles,
+      prependBreakoutTrailCandles,
+      mergeBreakoutTrailCandles,
+      getMaTrailCandles,
+      prependMaTrailCandles,
+      mergeMaTrailCandles,
     };
   }
 

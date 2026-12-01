@@ -654,14 +654,20 @@ const trailStart =
       const comp = compute(candles, cfg);
 
       let trailSeries = null;
-      if (cfg.exitMode === 'trail') {
-        if (needsExternalTrail(cfg, timeframe)) {
-          const tc = params.trailCandles;
-          trailSeries = tc && tc.length ? tc : null; // chưa tải xong -> tạm chưa trailing
-        } else {
-          trailSeries = candles;
-        }
-      }
+if (cfg.exitMode === 'trail') {
+  if (needsExternalTrail(cfg, timeframe)) {
+    const tc = params.trailCandles;
+    if (!tc || !tc.length) {
+      // Nến khung trailing chưa tải xong -> chưa hiện lệnh nào
+      clearState();
+      hasBaseline = false;
+      return;
+    }
+    trailSeries = tc;
+  } else {
+    trailSeries = candles;
+  }
+}
 
       let atr = null;
       if (cfg.slMode === 'atr') {
