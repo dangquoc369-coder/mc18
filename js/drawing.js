@@ -310,6 +310,7 @@ function strokeTextC(t, x, y) { ctx.strokeText(t, px(x), px(y)); }
 
     let currentTool = 'cursor';
     // ===== Chống crosshair của chart bị kẹt sau khi vẽ bằng cảm ứng =====
+    let wasTouch = false;
 let suppressChartMouseUntil = 0;
 const killChartCrosshair = () => { try { chart.clearCrosshairPosition(); } catch (e) { /* bỏ qua */ } };
 
@@ -842,6 +843,7 @@ function xToPointInfo(x) {
       commitHistory();
       const created = drawings.length > toolStartCount;
       setTool('cursor');
+      if (typeof onToolChanged === 'function') onToolChanged();
       if (wasTouch) afterTouchDraw();          // <-- THÊM
       if (created) {
         // Giống TradingView: vẽ xong thì chọn luôn hình đó và hiện toolbar cài đặt
@@ -849,7 +851,7 @@ function xToPointInfo(x) {
         showToolbar(selectedDrawingIndex);
         redraw();
       }
-      if (typeof onToolChanged === 'function') onToolChanged();
+      
     }
 
     function clearAll() {
@@ -2939,6 +2941,7 @@ const bar = lg !== null ? Math.round(lg * 100) / 100 : '';
     }
     // ===================== SỰ KIỆN CON TRỎ =====================
     function onPointerDown(e) {
+      wasTouch = e.pointerType === 'touch';
       if (isTouchDrawing(e)) { touchDown(e); return; }      // <-- THÊM
       if (pendingThirdPoint) {
         const pt = pointFromEvent(e, true);
