@@ -308,6 +308,90 @@ const px = (v) => Math.round(v * curDpr) / curDpr;
 function fillTextC(t, x, y) { ctx.fillText(t, px(x), px(y)); }
 function strokeTextC(t, x, y) { ctx.strokeText(t, px(x), px(y)); }
 
+    // ===================== VẼ TRÊN NHIỀU PANE (nến / RSI / MACD) =====================
+    // Mỗi hình thuộc về đúng 1 pane (d.pane; không có = pane nến). Mọi phép đổi giá <-> toạ độ Y
+    // đều tính theo "pane đang xét" (pane), Y là toạ độ BÊN TRONG pane đó.
+    let pane = { key: 'main', series: candleSeries, top: 0, height: 0 };
+    let anchorKey = 'main';                 // pane của hình đang vẽ dở
+    const panePrims = new Map();            // series của pane phụ -> hàm requestUpdate
+
+    const keyOfDrawing = (d) => d.pane || 'main';
+    const onPane = (d) => d.type === 'vline' || keyOfDrawing(d) === pane.key; // đường dọc xuyên mọi pane
+    const clampY = (y) => Math.max(0, Math.min(pane.height, y));
+
+    // Nhận diện pane phụ (khớp chart.js): series nhóm RSI có autoscaleInfoProvider, nhóm MACD thì không.
+    // Nhờ vậy hình không "chạy" sang pane khác khi bật/tắt chỉ báo.
+    function subPaneKind(list) {
+      return list.some((x) => typeof x.options().autoscaleInfoProvider === 'function') ? 'rsi' : 'macd';
+    }
+
+    function listPanes() {
+      let apis = [];
+      try { apis = chart.panes(); } catch (e) { /* bản thư viện cũ */ }
+      const used = {};
+      const out = [];
+      apis.forEach((api) => {
+        const list = api.getSeries();
+        if (!list.length) return;
+        const isMain = list.includes(candleSeries);
+        let key = isMain ? 'main' : subPaneKind(list);
+        used[key] = (used[key] || 0) + 1;
+        if (used[key] > 1) key += '#' + used[key];
+        out.push({ key, series: isMain ? candleSeries : list[0], api });
+      });
+      return out;
+    }
+
+    // Vị trí pane so với canvas vẽ
+    function measurePane(p) {
+      const el = p.api.getHTMLElement();
+      const top = el ? el.getBoundingClientRect().top - canvas.getBoundingClientRect().top : 0;
+      return { key: p.key, series: p.series, top, height: p.api.getHeight() };
+    }
+
+    function getPane(key) {
+      const p = listPanes().find((q) => q.key === key);
+      return p ? measurePane(p) : null;
+    }
+
+    const paneUnder = (y) => listPanes().map(measurePane).find((p) => y >= p.top && y <= p.top + p.height) || null;
+
+    // Đang vẽ/kéo dở thì khoá vào pane của hình đó
+    function gestureKey() {
+      if ((isDraggingShape || isDraggingHandle) && draggedDrawingIndex !== null) {
+        const d = drawings[draggedDrawingIndex];
+        return d && d.type !== 'vline' ? keyOfDrawing(d) : null;
+      }
+      if (pendingThirdPoint) return keyOfDrawing(pendingThirdPoint);
+      if (dragStart || touchAnchors.length || pathPts.length) return anchorKey;
+      return null;
+    }
+
+    // Chọn pane làm việc theo vị trí con trỏ (y tính trên canvas)
+    function usePaneAt(y) {
+      const locked = gestureKey();
+      let next = locked ? getPane(locked) : paneUnder(y);
+      if (!next) {
+        const all = listPanes().map(measurePane);
+        const dist = (p) => Math.max(p.top - y, y - p.top - p.height, 0);
+        next = all.sort((a, b) => dist(a) - dist(b))[0];
+      }
+      if (next) pane = next;
+    }
+
+    function withPane(key, fn) {
+      const next = getPane(key);
+      if (!next) return undefined;            // pane đang tắt -> bỏ qua
+      const prev = pane;
+      pane = next;
+      try { return fn(); } finally { pane = prev; }
+    }
+
+    function formatPrice(v) {
+      if (pane.key === 'main') return formatMainPrice(v);
+      try { return pane.series.priceFormatter().format(v); } catch (e) { return Number(v).toFixed(2); }
+    }
+
     let currentTool = 'cursor';
     // ===== Chống crosshair của chart bị kẹt sau khi vẽ bằng cảm ứng =====
     let wasTouch = false;
@@ -387,7 +471,7 @@ function afterTouchDraw() {
  
     function finishPath() {
       if (pathPts.length >= 2) {
-        drawings.push(makePath(pathPts.slice()));
+        withPane(anchorKey, () => drawings.push(makePath(pathPts.slice())));
       }
       pathPts = [];
       previewDrawing = null;
@@ -407,6 +491,7 @@ function afterTouchDraw() {
           return;
         }
       }
+      if (!pathPts.length) anchorKey = pane.key;
       pathPts.push({ time: pt.time, price: pt.price });
       updatePathBar();
       redraw();
@@ -580,6 +665,7 @@ function stampChanges(prevStr) {
         width: defaultStyle.width,
         ...base,
         ...styleOf(type),
+        ...(pane.key !== 'main' ? { pane: pane.key } : {}),
       };
     }
 
@@ -711,12 +797,12 @@ function xToPointInfo(x) {
 }
 
     function priceToY(price) {
-  return snap(candleSeries.priceToCoordinate(price));
+  return snap(pane.series.priceToCoordinate(price));
 }
 
 
     function yToPrice(y) {
-      return candleSeries.coordinateToPrice(y);
+      return pane.series.coordinateToPrice(y);
     }
 
     // ===================== LƯU / NẠP HÌNH VẼ =====================
@@ -829,7 +915,7 @@ function xToPointInfo(x) {
       pendingTouchPlacement = null;
             resetTouchDrawing();
       if (isInteractive && tool !== 'eraser' && isCoarsePointer()) {
-        const { width, height } = getRect();
+        const { width, height } = getPlot();
         touchCursor = { x: width / 2, y: height / 2 };
         syncTouchHover();
         updateTouchPreview();
@@ -864,6 +950,11 @@ function xToPointInfo(x) {
 
     function getRect() {
       if (inPrimitive) return primSize;
+      return { width: getPlot().width, height: pane.height || getPlot().height };
+    }
+
+    // Toàn bộ vùng vẽ (mọi pane)
+    function getPlot() {
       const rect = container.getBoundingClientRect();
       return { width: lastPlotW || rect.width, height: lastPlotH || rect.height };
     }
@@ -965,14 +1056,30 @@ function xToPointInfo(x) {
 
   function redraw() {
   syncCanvasSize();
-  const { width, height } = getRect();
+  const { width, height } = getPlot();
   canvasCtx.clearRect(0, 0, width, height);
-  if (previewDrawing) drawShape(previewDrawing, true);
+  syncPanePrimitives();
+  if (previewDrawing) drawPreview(previewDrawing);
   drawCrosshair();
   if (primitiveUpdate) primitiveUpdate();
-  extraUpdaters.forEach((f) => f());   // <-- THÊM
+  panePrims.forEach((update) => update());
   scheduleSave();
 }
+
+    // Hình xem trước (trên canvas phủ): dời tới đúng pane và cắt gọn trong pane đó
+    function drawPreview(d) {
+      const full = d.type === 'vline';
+      withPane(full ? 'main' : keyOfDrawing(d), () => {
+        if (full) pane = { ...pane, top: 0, height: getPlot().height };
+        ctx.save();
+        ctx.translate(0, pane.top);
+        ctx.beginPath();
+        ctx.rect(0, 0, getPlot().width, pane.height);
+        ctx.clip();
+        drawShape(d, true);
+        ctx.restore();
+      });
+    }
     function toRGBA(baseColor, alpha) {
       let r = 242, g = 163, b = 57;
       if (baseColor && baseColor.startsWith('#') && baseColor.length >= 7) {
@@ -1431,10 +1538,12 @@ ctx.lineWidth = crispW(baseWidth);
  
         const l1 = timeToLogical(d.p1.time), l2 = timeToLogical(d.p2.time);
         const bars = l1 !== null && l2 !== null ? l2 - l1 : 0;
-        const pct = d.p1.price ? (diff / d.p1.price) * 100 : 0;
+        const pct = d.p1.price ? (diff / Math.abs(d.p1.price)) * 100 : 0;
+        // MACD dao động quanh 0 nên % không có ý nghĩa
+        const pctText = pane.key.startsWith('macd') ? '' : ` (${up ? '+' : '-'}${Math.abs(pct).toFixed(2)}%)`;
         const sg = up ? '+' : '-';
         const lines = [
-          `${sg}${formatPrice(Math.abs(diff))} (${sg}${Math.abs(pct).toFixed(2)}%)`,
+          `${sg}${formatPrice(Math.abs(diff))}${pctText}`,
           `${bars} nến, ${fmtDuration((d.p2.time || 0) - (d.p1.time || 0))}`,
         ];
         ctx.font = '12px sans-serif';
@@ -1503,7 +1612,7 @@ ctx.lineWidth = crispW(baseWidth);
 
     function drawCrosshair() {
       if (!hoverPoint || currentTool === 'cursor') { hidePriceTag(); return; }
-      const { width, height } = getRect();
+      const { width, height } = getPlot();
       const { price } = hoverPoint;
       const x = snapAt(hoverPoint.x, 1);
       const y = snapAt(hoverPoint.y, 1);
@@ -1573,7 +1682,7 @@ ctx.lineWidth = crispW(baseWidth);
       }
       
       if (price !== null && price !== undefined && !Number.isNaN(price)) {
-        showPriceTag(formatPrice(price), y, height);
+        showPriceTag(withPane(hoverPoint.key, () => formatPrice(price)) || '', y, height);
       } else {
         hidePriceTag();
       }
@@ -1626,8 +1735,8 @@ ctx.lineWidth = crispW(baseWidth);
         const px = pointToX({ time: info.time });
         if (px !== null && px !== undefined) out.x = px;
       }
-      // Trục giá: hít vào O/H/L/C
-      const m = snapToOHLC(x, y, mode);
+      // Trục giá: hít vào O/H/L/C (chỉ ở pane nến)
+      const m = pane.key === 'main' ? snapToOHLC(x, y, mode) : null;
       if (m) {
         out.price = m.price;
         const py = priceToY(m.price);
@@ -1639,7 +1748,8 @@ ctx.lineWidth = crispW(baseWidth);
 
     function pointFromEvent(e, useMagnet) {
       const { x, y } = getScreenXY(e);
-      const r = resolveMagnet(x, y, useMagnet ? effectiveMagnet(e) : 'off');
+      usePaneAt(y);
+      const r = resolveMagnet(x, clampY(y - pane.top), useMagnet ? effectiveMagnet(e) : 'off');
       const info = xToPointInfo(r.x);
       return { logicalIndex: info.logicalIndex, time: info.time, price: r.price };
     }
@@ -1724,7 +1834,7 @@ ctx.lineWidth = crispW(baseWidth);
 
     function handleNameFor(index, pt) {
       const d = drawings[index];
-      if (!d || d.locked || !isVisibleNow(d)) return null;
+      if (!d || d.locked || !isVisibleNow(d) || !onPane(d)) return null;
 
       const clickX = pointToX(pt);
       const clickY = priceToY(pt.price);
@@ -1908,7 +2018,7 @@ ctx.lineWidth = crispW(baseWidth);
 
       for (let i = drawings.length - 1; i >= 0; i--) {
         const d = drawings[i];
-        if (!isVisibleNow(d)) continue;
+        if (!isVisibleNow(d) || !onPane(d)) continue;
  
                 if (d.type === 'rectangle') {
           if (i === selectedDrawingIndex) {
@@ -2052,6 +2162,10 @@ ctx.lineWidth = crispW(baseWidth);
     }
 
     function cloneDrawing(idx) {
+      if (drawings[idx]) withPane(keyOfDrawing(drawings[idx]), () => cloneInPane(idx));
+    }
+
+    function cloneInPane(idx) {
       const src = drawings[idx];
       if (!src) return;
       const c = clone(src);
@@ -2083,6 +2197,10 @@ ctx.lineWidth = crispW(baseWidth);
     }
 
     function openBoxTextEditor(idx) {
+      if (drawings[idx]) withPane(keyOfDrawing(drawings[idx]), () => boxTextInPane(idx));
+    }
+
+    function boxTextInPane(idx) {
       const d = drawings[idx];
       if (!d || d.type !== 'rectangle') return;
       const x1 = pointToX(d.p1), y1 = priceToY(d.p1.price);
@@ -2096,7 +2214,7 @@ ctx.lineWidth = crispW(baseWidth);
       input.placeholder = 'Nhập chữ trong hình...';
       input.style.position = 'absolute';
       input.style.left = `${Math.max(4, (x1 + x2) / 2 - 90)}px`;
-      input.style.top = `${Math.max(4, (y1 + y2) / 2 - 14)}px`;
+      input.style.top = `${Math.max(4, pane.top + (y1 + y2) / 2 - 14)}px`;
       input.style.width = '180px';
       input.style.background = 'var(--bg-elevated)';
       input.style.color = 'var(--text-primary)';
@@ -2748,6 +2866,7 @@ const bar = lg !== null ? Math.round(lg * 100) / 100 : '';
 
     // ===================== NHẬP GHI CHÚ =====================
     function openTextInputAt(screenXY, pt) {
+      const textPane = pane.key;
       const input = document.createElement('input');
       input.type = 'text';
       input.placeholder = 'Nhập ghi chú...';
@@ -2771,7 +2890,7 @@ const bar = lg !== null ? Math.round(lg * 100) / 100 : '';
         submitted = true;
         const val = input.value.trim();
         if (val) {
-          drawings.push(newDrawing('text', { text: val, p: pt }));
+          withPane(textPane, () => drawings.push(newDrawing('text', { text: val, p: pt })));
           redraw();
         }
         input.remove();
@@ -2804,16 +2923,23 @@ const bar = lg !== null ? Math.round(lg * 100) / 100 : '';
     const isTouchDrawing = (e) => e.pointerType === 'touch' && currentTool !== 'cursor' && currentTool !== 'eraser';
     const clampNum = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
+    function resolveTouchCursor() {
+      usePaneAt(touchCursor.y);
+      const y = clampY(touchCursor.y - pane.top);
+      if (gestureKey()) touchCursor.y = pane.top + y;   // đang vẽ dở: giữ crosshair trong pane
+      return resolveMagnet(touchCursor.x, y, getMagnetMode());
+    }
+
     function touchPoint() {
-      const r = resolveMagnet(touchCursor.x, touchCursor.y, getMagnetMode());
+      const r = resolveTouchCursor();
       const info = xToPointInfo(r.x);
       return { logicalIndex: info.logicalIndex, time: info.time, price: r.price };
     }
 
     function syncTouchHover() {
       if (!touchCursor) return;
-      const r = resolveMagnet(touchCursor.x, touchCursor.y, getMagnetMode());
-      hoverPoint = { x: r.x, y: r.y, price: r.price, snapped: r.snapped };
+      const r = resolveTouchCursor();
+      hoverPoint = { x: r.x, y: r.y + pane.top, price: r.price, snapped: r.snapped, key: pane.key };
     }
 
     function resetTouchDrawing() {
@@ -2853,6 +2979,7 @@ const bar = lg !== null ? Math.round(lg * 100) / 100 : '';
       const tool = currentTool;
 
       if (tool === 'alert') {
+        if (pane.key !== 'main') return;
         if (onAlertRequested) onAlertRequested(pt.price);
         returnToCursorAfterDraw();
         return;
@@ -2880,13 +3007,14 @@ const bar = lg !== null ? Math.round(lg * 100) / 100 : '';
       }
       // Công cụ 2-3 điểm
       if (touchAnchors.length === 0) {
+        anchorKey = pane.key;
         touchAnchors = [pt];
         return;
       }
       const p1 = touchAnchors[0];
       if (TWO_ANCHOR_TOOLS.includes(tool)) {
         if (tool === 'measure') {
-          measureShape = { type: 'measure', p1, p2: pt };
+          measureShape = { type: 'measure', p1, p2: pt, pane: pane.key };
           touchAnchors = [];
           previewDrawing = null;
           redraw();
@@ -2908,7 +3036,7 @@ const bar = lg !== null ? Math.round(lg * 100) / 100 : '';
 
     function touchDown(e) {
       if (!touchCursor) {
-        const { width, height } = getRect();
+        const { width, height } = getPlot();
         touchCursor = { x: width / 2, y: height / 2 };
       }
       touchGesture = { sx: e.clientX, sy: e.clientY, cx: touchCursor.x, cy: touchCursor.y, moved: false };
@@ -2923,7 +3051,7 @@ const bar = lg !== null ? Math.round(lg * 100) / 100 : '';
       const dy = e.clientY - touchGesture.sy;
       if (!touchGesture.moved && Math.hypot(dx, dy) < TOUCH_MOVE_THRESHOLD) return;
       touchGesture.moved = true;
-      const { width, height } = getRect();
+      const { width, height } = getPlot();
       touchCursor = { x: clampNum(touchGesture.cx + dx, 0, width), y: clampNum(touchGesture.cy + dy, 0, height) };
       syncTouchHover();
       updateTouchPreview();
@@ -3016,7 +3144,7 @@ const bar = lg !== null ? Math.round(lg * 100) / 100 : '';
       if (currentTool === 'path') { addPathPoint(pt); return; }
       if (currentTool === 'measure') measureShape = null;
       if (currentTool === 'alert') {
-        if (pt.price === null || pt.price === undefined || Number.isNaN(pt.price)) return;
+        if (pt.price === null || pt.price === undefined || Number.isNaN(pt.price) || pane.key !== 'main') return;
         if (onAlertRequested) onAlertRequested(pt.price);
         returnToCursorAfterDraw();
         return;
@@ -3050,6 +3178,7 @@ const bar = lg !== null ? Math.round(lg * 100) / 100 : '';
         return;
       }
 
+      anchorKey = pane.key;
       dragStart = pt;
       canvas.setPointerCapture(e.pointerId);
     }
@@ -3071,9 +3200,9 @@ const bar = lg !== null ? Math.round(lg * 100) / 100 : '';
       if (isTouchDrawing(e)) { touchMove(e); return; }      // <-- THÊM
       const wantMagnet = (currentTool !== 'cursor' && currentTool !== 'eraser') || isDraggingHandle;
       const { x, y } = getScreenXY(e);
-      const r = resolveMagnet(x, y, wantMagnet ? effectiveMagnet(e) : 'off');
-      const pt = pointFromEvent(e, wantMagnet);
-      hoverPoint = { x: r.x, y: r.y, price: r.price, snapped: r.snapped };
+      const pt = pointFromEvent(e, wantMagnet);   // chọn pane trước
+      const r = resolveMagnet(x, clampY(y - pane.top), wantMagnet ? effectiveMagnet(e) : 'off');
+      hoverPoint = { x: r.x, y: r.y + pane.top, price: r.price, snapped: r.snapped, key: pane.key };
 
       if (e.pointerType === 'touch' && currentTool !== 'cursor') {
         const rect = canvas.getBoundingClientRect();
@@ -3190,7 +3319,7 @@ const bar = lg !== null ? Math.round(lg * 100) / 100 : '';
       if (dragStart && currentTool !== 'alert' && currentTool !== 'text' && currentTool !== 'eraser' &&
           !SINGLE_ANCHOR_TOOLS.includes(currentTool)) {
         // Preview dùng luôn style đã nhớ của công cụ
-        previewDrawing = newDrawing(currentTool, { p1: dragStart, p2: pt });
+        previewDrawing = newDrawing(currentTool, { p1: dragStart, p2: pt, ...(THREE_ANCHOR_TOOLS.includes(currentTool) ? { p3: pt } : {}) });
       }
       redraw();
     }
@@ -3220,7 +3349,7 @@ const bar = lg !== null ? Math.round(lg * 100) / 100 : '';
           drawings.push(newDrawing('hray', { p: pt }, { dashed: true }));
           redraw();
           returnToCursorAfterDraw();
-        } else if (tool === 'alert' && pt.price !== null) {
+        } else if (tool === 'alert' && pt.price !== null && pane.key === 'main') {
           if (onAlertRequested) onAlertRequested(pt.price);
           redraw();
           returnToCursorAfterDraw();
@@ -3259,7 +3388,7 @@ const bar = lg !== null ? Math.round(lg * 100) / 100 : '';
 
       if (TWO_ANCHOR_TOOLS.includes(currentTool)) {
         if (currentTool === 'measure') {
-          measureShape = { type: 'measure', p1: dragStart, p2: pt };
+          measureShape = { type: 'measure', p1: dragStart, p2: pt, pane: pane.key };
           dragStart = null;
           previewDrawing = null;
           redraw();
@@ -3294,8 +3423,10 @@ const bar = lg !== null ? Math.round(lg * 100) / 100 : '';
       const rect = canvas.getBoundingClientRect();
       const x = e.clientX - rect.left;
       const y = e.clientY - rect.top;
+      const under = paneUnder(y);             // null = đang ở vạch ngăn pane -> nhường cho chart
+      if (under) pane = under;
       const info = xToPointInfo(x);
-      const price = yToPrice(y);
+      const price = under ? yToPrice(y - pane.top) : null;
 
       if (price === null || Number.isNaN(price)) {
         canvas.style.pointerEvents = 'none';
@@ -3414,7 +3545,7 @@ const bar = lg !== null ? Math.round(lg * 100) / 100 : '';
       if (currentTool !== 'cursor' || e.target === canvas) return;
       if (e.target.closest && e.target.closest('.dtv-tb, input, select, button, textarea')) return;
       if (e.button !== undefined && e.button !== 0) return;
-      if (!isInPlot(e)) return;
+      if (!isInPlot(e) || !paneUnder(e.clientY - canvas.getBoundingClientRect().top)) return;
       const pt = pointFromEvent(e);
       if (pt.price === null || pt.price === undefined || Number.isNaN(pt.price)) return;
 
@@ -3472,81 +3603,65 @@ const bar = lg !== null ? Math.round(lg * 100) / 100 : '';
 
         // ===================== GẮN HÌNH VẼ VÀO CHART (primitive) =====================
     // Chart tự gọi draw() trong lượt render của nó -> hình luôn dính chart, không trễ.
-    const primitiveView = {
-      zOrder: () => 'top',
-      renderer: () => ({
-        draw(target) {
-          if (allDrawingsHidden) return;
-          target.useMediaCoordinateSpace((scope) => {
-  const prevDpr = curDpr;
-  curDpr = scope.horizontalPixelRatio || prevDpr;
-  ctx = scope.context;
-  inPrimitive = true;
-  primSize = scope.mediaSize;
-  try {
-    drawings.forEach((d, idx) => {
-      if (isVisibleNow(d)) drawShape(d, false, idx);
-      
-    });
-    if (measureShape) drawShape(measureShape, false);
-  } finally {
-    ctx = canvasCtx;
-    inPrimitive = false;
-    curDpr = prevDpr;
-  }
-});
-        },
-      }),
-    };
+    // Mỗi pane có 1 primitive riêng, chỉ vẽ hình của pane đó.
+    function makePaneView(series) {
+      return {
+        zOrder: () => 'top',
+        renderer: () => ({
+          draw(target) {
+            if (allDrawingsHidden) return;
+            const info = listPanes().find((p) => p.series === series);
+            if (!info) return;
+            target.useMediaCoordinateSpace((scope) => {
+              const prevDpr = curDpr;
+              const prevPane = pane;
+              curDpr = scope.horizontalPixelRatio || prevDpr;
+              ctx = scope.context;
+              inPrimitive = true;
+              primSize = scope.mediaSize;
+              pane = { key: info.key, series, top: 0, height: scope.mediaSize.height };
+              try {
+                drawings.forEach((d, idx) => {
+                  if (isVisibleNow(d) && onPane(d)) drawShape(d, false, idx);
+                });
+                if (measureShape && keyOfDrawing(measureShape) === pane.key) drawShape(measureShape, false);
+              } finally {
+                ctx = canvasCtx;
+                inPrimitive = false;
+                curDpr = prevDpr;
+                pane = prevPane;
+              }
+            });
+          },
+        }),
+      };
+    }
 
-    // ===== ĐƯỜNG DỌC TRÊN CÁC PANE PHỤ (RSI / MACD) =====
-const extraUpdaters = new Set();
+    // Pane phụ được chart.js tạo/xoá bất kỳ lúc nào (bật/tắt chỉ báo) -> tự gắn primitive
+    function syncPanePrimitives() {
+      const subs = listPanes().filter((p) => p.series !== candleSeries);
+      const alive = new Set(subs.map((p) => p.series));
+      panePrims.forEach((_, series) => { if (!alive.has(series)) panePrims.delete(series); });
+      subs.forEach(({ series }) => {
+        if (panePrims.has(series)) return;
+        const view = makePaneView(series);
+        let update = () => {};
+        series.attachPrimitive({
+          attached: ({ requestUpdate }) => { update = requestUpdate; },
+          updateAllViews() {},
+          paneViews: () => [view],
+        });
+        panePrims.set(series, () => update());
+        update();
+      });
+    }
 
-const vlineExtraView = {
-  zOrder: () => 'top',
-  renderer: () => ({
-    draw(target) {
-      if (allDrawingsHidden) return;
-      target.useMediaCoordinateSpace((scope) => {
-  const c = scope.context;
-  const { height } = scope.mediaSize;
-  const prevDpr = curDpr;
-  curDpr = scope.horizontalPixelRatio || prevDpr;
-  drawings.forEach((d, idx) => {
-    if (d.type !== 'vline' || !isVisibleNow(d)) return;
-    snapW = d.width || 1.5;
-    snapOn = true;
-    const x = pointToX(d);
-    snapOn = false;
-    if (x === null || x === undefined) return;
-    const selected = idx === selectedDrawingIndex;
-    c.save();
-    c.globalAlpha = d.opacity === undefined ? 1 : d.opacity;
-    c.strokeStyle = d.color || '#f2a339';
-    c.lineWidth = crispW((d.width || 1.5) + (selected ? 1 : 0));
-    if (d.dashed !== false) c.setLineDash([4, 3]);
-    c.beginPath();
-    c.moveTo(x, 0);
-    c.lineTo(x, height);
-    c.stroke();
-    c.restore();
-  });
-  curDpr = prevDpr;
-});
-    },
-  }),
-};
+    /** Giữ lại cho chart.js cũ vẫn gọi được: việc vẽ trên pane phụ nay do syncPanePrimitives lo. */
+    function createVlinePrimitive() {
+      return { updateAllViews() {}, paneViews: () => [] };
+    }
 
-/** Primitive chỉ vẽ đường dọc - chart.js gắn vào series của pane RSI / MACD. */
-function createVlinePrimitive() {
-  let upd = null;
-  return {
-    attached: ({ requestUpdate }) => { upd = requestUpdate; extraUpdaters.add(upd); },
-    detached: () => { if (upd) extraUpdaters.delete(upd); upd = null; },
-    updateAllViews() {},
-    paneViews: () => [vlineExtraView],
-  };
-}
+    const primitiveView = makePaneView(candleSeries);
 
     candleSeries.attachPrimitive({
       attached: ({ requestUpdate }) => { primitiveUpdate = requestUpdate; },
@@ -3562,6 +3677,7 @@ function createVlinePrimitive() {
     });
     resizeObs.observe(container);
     resizeCanvas();
+    setInterval(syncPanePrimitives, 500);
     try { chart.timeScale().subscribeSizeChange(syncCanvasSize); } catch (e) { /* bản thư viện cũ */ }
 
     function setAllHidden(v) {
@@ -3624,7 +3740,7 @@ function createVlinePrimitive() {
 };
   }
 
-  function formatPrice(v) {
+  function formatMainPrice(v) {
     if (typeof formatPriceLocal === 'function') return formatPriceLocal(v);
     return Number(v).toLocaleString('en-US', { maximumFractionDigits: 6 });
   }

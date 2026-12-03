@@ -1788,34 +1788,31 @@ function setupPinchZoom(container) {
       }[key];
     }
 
+    const rsiGroupSeries = () => rsiSeries || emaRsiSeries || wmaRsiSeries || null;
+    const macdGroupSeries = () => macdLineSeries || macdSignalSeries || macdHistSeries || null;
+
+    /** Pane để thêm series: dùng chung pane của nhóm nếu đã có, chưa có thì tạo pane mới ở cuối. */
+    function paneIndexFor(host) {
+      return host ? host.getPane().paneIndex() : chart.panes().length;
+    }
+
+    /** Thứ tự cố định: nến -> RSI -> MACD (kể cả khi bật MACD trước). */
+    function orderSubPanes() {
+      const rsi = rsiGroupSeries();
+      if (rsi && macdGroupSeries() && rsi.getPane().paneIndex() !== 1) rsi.getPane().moveTo(1);
+    }
+
     function updatePaneStretchFactors() {
       if (!chart) return;
       try {
-        const panes = chart.panes();
-        if (!panes || panes.length === 0) return;
-
-        const pane1Active = !!(rsiSeries || emaRsiSeries || wmaRsiSeries);
-        const pane2Active = !!(macdLineSeries || macdSignalSeries || macdHistSeries);
-
-        let f0 = 1.0;
-        let f1 = 0.0;
-        let f2 = 0.0;
-
-        if (pane1Active && pane2Active) {
-          f0 = 0.6;
-          f1 = 0.2;
-          f2 = 0.2;
-        } else if (pane1Active) {
-          f0 = 0.7;
-          f1 = 0.3;
-        } else if (pane2Active) {
-          f0 = 0.7;
-          f2 = 0.3;
-        }
-
-        if (panes[0] && typeof panes[0].setStretchFactor === 'function') panes[0].setStretchFactor(f0);
-        if (panes[1] && typeof panes[1].setStretchFactor === 'function') panes[1].setStretchFactor(f1);
-        if (panes[2] && typeof panes[2].setStretchFactor === 'function') panes[2].setStretchFactor(f2);
+        const rsi = rsiGroupSeries();
+        const macd = macdGroupSeries();
+        const main = chart.panes()[0];
+        if (!main) return;
+        const subFactor = rsi && macd ? 0.2 : 0.3;
+        main.setStretchFactor(rsi && macd ? 0.6 : rsi || macd ? 0.7 : 1);
+        if (rsi) rsi.getPane().setStretchFactor(subFactor);
+        if (macd) macd.getPane().setStretchFactor(subFactor);
       } catch (err) {
         console.warn(`[${paneId}] Không thể cập nhật tỉ lệ pane:`, err);
       }
@@ -1843,7 +1840,7 @@ function setupPinchZoom(container) {
                 crosshairMarkerVisible: false,
                 autoscaleInfoProvider: fixedRSIRangeProvider,
               },
-              1
+              paneIndexFor(rsiGroupSeries())
             );
             // Các đường mức RSI (20..80) giờ do RsiExtrasPrimitive vẽ - xem ensureRsiPrimitive()
           } else if (key === 'emaRsi') {
@@ -1858,7 +1855,7 @@ function setupPinchZoom(container) {
                 crosshairMarkerVisible: false,
                 autoscaleInfoProvider: fixedRSIRangeProvider,
               },
-              1
+              paneIndexFor(rsiGroupSeries())
             );
           } else if (key === 'wmaRsi') {
             wmaRsiSeries = chart.addSeries(
@@ -1872,7 +1869,7 @@ function setupPinchZoom(container) {
                 crosshairMarkerVisible: false,
                 autoscaleInfoProvider: fixedRSIRangeProvider,
               },
-              1
+              paneIndexFor(rsiGroupSeries())
             );
           } else if (key === 'rsiC' || key === 'emaRsiC' || key === 'wmaRsiC') {
           
@@ -1887,7 +1884,7 @@ function setupPinchZoom(container) {
                 lastValueVisible: false,
                 crosshairMarkerVisible: false,
               },
-              2
+              paneIndexFor(macdGroupSeries())
             );
           } else if (key === 'macdSignal') {
             macdSignalSeries = chart.addSeries(
@@ -1900,7 +1897,7 @@ function setupPinchZoom(container) {
                 lastValueVisible: false,
                 crosshairMarkerVisible: false,
               },
-              2
+              paneIndexFor(macdGroupSeries())
             );
           } else if (key === 'macdHist') {
             macdHistSeries = chart.addSeries(
@@ -1911,7 +1908,7 @@ function setupPinchZoom(container) {
                 priceLineVisible: false,
                 lastValueVisible: false,
               },
-              2
+              paneIndexFor(macdGroupSeries())
             );
                     } else if (['sma50', 'bbUpper', 'bbMiddle', 'bbLower'].includes(key)) {
             const s = chart.addSeries(LightweightCharts.LineSeries, { ...OVERLAY_OPTS, color: cfg.color }, 0);
@@ -1948,6 +1945,7 @@ function setupPinchZoom(container) {
       }
 
       applyLineStyle(key);
+      orderSubPanes();
       ensureRsiPrimitive();
       syncVlinePrimitives();      // <-- THÊM
       updatePaneStretchFactors();
