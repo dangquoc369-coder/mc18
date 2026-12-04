@@ -17,6 +17,11 @@
  *   - API mới: setEmaLines(lines), setEmaGroupVisible(visible); đọc danh
  *     sách qua getIndicatorConfig().emaLines.
  *   - Dữ liệu đã lưu kiểu cũ (ema21/ema200) tự được chuyển thành 2 đường đầu.
+ *   - Mỗi đường có thêm: style (liền/đứt/chấm) và alpha (độ đậm). Cả nhóm có:
+ *     emaTfs (khung được hiển thị) và emaPriceLabel (nhãn giá trên trục).
+ *     Đổi cả nhóm 1 lần qua setEmaSettings(lines, { tfs, priceLabel }).
+ *   - Prefs được khôi phục ngay trong initChart(), tránh bị ghi đè bằng mặc
+ *     định khi có thao tác trước lúc tải xong nến.
  */
 const ChartModule = (function () {
   const ENTRY_TO_HIGHER_TF = {
@@ -633,6 +638,10 @@ function stepTime(t, tf, fallbackStep) {
       { id: 'ema-2', period: 200, color: '#ff5f5f', width: 1, source: 'close', enabled: false },
     ];
 
+    let emaGroupOn = true;      // công tắc chung của chip EMA, KHÔNG đổi bật/tắt từng đường
+    let emaTfs = null;          // null = hiện ở mọi khung
+    let emaPriceLabel = false;  // nhãn giá của đường EMA trên trục phải
+
     let sma50Series = null;
     let bbUpperSeries = null;
     let bbMiddleSeries = null;
@@ -927,7 +936,7 @@ if (performance.now() < suppressFutureUntil) return;
     /** Danh sách chỉ báo đang hiện, dùng để vẽ chú thích vào ảnh chụp chart. */
     function getLegendEntries() {
       const out = [];
-      emaLines.filter((l) => l.enabled).forEach((l) => out.push({ color: l.color, text: 'EMA ' + l.period }));
+      emaLines.filter((l) => emaSeriesMap.has(l.id)).forEach((l) => out.push({ color: l.color, text: 'EMA ' + l.period }));
       const ic = indicatorConfig;
       if (ic.sma50.enabled) out.push({ color: ic.sma50.color, text: 'SMA ' + ic.sma50.period });
       if (ic.bbMiddle.enabled || ic.bbUpper.enabled || ic.bbLower.enabled) {
@@ -1072,6 +1081,9 @@ if (performance.now() < suppressFutureUntil) return;
           getLegendEntries,
         });
       }
+
+      // Khôi phục ngay (không đợi nến) để legend đúng và không bị ghi đè bằng mặc định
+      restoreIndicatorPrefs();
 
       return chart;
     }
@@ -1440,13 +1452,24 @@ function setupPinchZoom(container) {
         width: width >= 1 && width <= 4 ? width : 1,
         source: EMA_SOURCES.includes(l.source) ? l.source : 'close',
         enabled: !!l.enabled,
+        style: RSI_LINE_STYLES.includes(l.style) ? l.style : 'solid',
+        alpha: clampAlpha(l.alpha, 1),
       };
+    }
+
+    const sanitizeTfs = (tfs) => (Array.isArray(tfs) && tfs.length ? tfs.map(String) : null);
+
+    function emaTfOk() {
+      if (!emaTfs) return true;
+      const p = Store.getPane(paneId);
+      return !!p && emaTfs.includes(p.timeframe);
     }
 
         /** Chỉ tạo series cho đường EMA đang BẬT; đường tắt thì gỡ khỏi chart. */
     function syncEmaSeries() {
       if (!chart) return;
-      const wanted = new Set(emaLines.filter((l) => l.enabled).map((l) => l.id));
+      const tfOk = emaGroupOn && emaTfOk();
+      const wanted = new Set(emaLines.filter((l) => tfOk && l.enabled).map((l) => l.id));
       emaSeriesMap.forEach((s, id) => {
         if (!wanted.has(id)) {
           try { chart.removeSeries(s); } catch (err) { /* bỏ qua */ }
@@ -1454,8 +1477,14 @@ function setupPinchZoom(container) {
         }
       });
       emaLines.forEach((l) => {
-        if (!l.enabled) return;
-        const opts = { ...OVERLAY_OPTS, color: l.color, lineWidth: l.width };
+        if (!wanted.has(l.id)) return;
+        const opts = {
+          ...OVERLAY_OPTS,
+          color: isHexColor(l.color) && l.alpha < 1 ? hexToRgba(l.color, l.alpha) : l.color,
+          lineWidth: l.width,
+          lineStyle: LightweightCharts.LineStyle[{ solid: 'Solid', dashed: 'Dashed', dotted: 'Dotted' }[l.style]],
+          lastValueVisible: emaPriceLabel,
+        };
         const s = emaSeriesMap.get(l.id);
         if (s) s.applyOptions(opts);
         else emaSeriesMap.set(l.id, chart.addSeries(LightweightCharts.LineSeries, opts, 0));
@@ -1470,9 +1499,21 @@ function setupPinchZoom(container) {
       persistIndicatorPrefs();
     }
 
-    /** Bật/tắt TẤT CẢ đường EMA cùng lúc (khi bấm chip "EMA"). */
+    /** Đổi đường EMA + tuỳ chọn chung của nhóm trong 1 lần (hộp thoại EMA). */
+    function setEmaSettings(lines, options) {
+      const o = options || {};
+      emaGroupOn = true; // bấm Ok trong hộp thoại thì hiện lại nhóm EMA
+      if (o.tfs !== undefined) emaTfs = sanitizeTfs(o.tfs);
+      if (o.priceLabel !== undefined) emaPriceLabel = !!o.priceLabel;
+      setEmaLines(lines);
+    }
+
+    /** Ẩn / hiện cả nhóm EMA (khi bấm chip "EMA"), giữ nguyên lựa chọn từng đường. */
     function setEmaGroupVisible(visible) {
-      setEmaLines(emaLines.map((l) => ({ ...l, enabled: visible })));
+      emaGroupOn = !!visible;
+      // Chưa đường nào được chọn thì bật tất cả, nếu không bấm chip sẽ không thấy gì
+      const none = emaGroupOn && !emaLines.some((l) => l.enabled);
+      setEmaLines(none ? emaLines.map((l) => ({ ...l, enabled: true })) : emaLines);
     }
 
     function getEmaLines() {
@@ -1709,6 +1750,9 @@ function setupPinchZoom(container) {
         };
       });
       prefs.emaLines = emaLines.map((l) => ({ ...l }));
+      prefs.emaVisible = emaGroupOn;
+      prefs.emaTfs = emaTfs;
+      prefs.emaPriceLabel = emaPriceLabel;
       prefs.rsiExtras = JSON.parse(JSON.stringify(rsiExtras));
       prefs.ichimoku = JSON.parse(JSON.stringify(ichimoku));
       prefs.breakout = breakout.getConfig();
@@ -1728,19 +1772,18 @@ function setupPinchZoom(container) {
 
       restoring = true;
       try {
+        emaGroupOn = saved.emaVisible !== false;
+        emaTfs = sanitizeTfs(saved.emaTfs);
+        emaPriceLabel = !!saved.emaPriceLabel;
         if (Array.isArray(saved.emaLines)) {
-          const next = saved.emaLines.slice(0, MAX_EMA_LINES).map(sanitizeEmaLine);
-          if (JSON.stringify(next) !== JSON.stringify(emaLines)) {
-            emaLines = next;
-            syncEmaSeries();
-          }
+          emaLines = saved.emaLines.slice(0, MAX_EMA_LINES).map(sanitizeEmaLine);
         } else if (saved.ema21 || saved.ema200) {
           emaLines = emaLines.map((l, i) => {
             const s = i === 0 ? saved.ema21 : saved.ema200;
             return s ? { ...l, period: s.period || l.period, enabled: !!s.enabled } : l;
           });
-          syncEmaSeries();
         }
+        syncEmaSeries();
 
         if (saved.rsiExtras) rsiExtras = sanitizeRsiExtras(saved.rsiExtras);
         if (saved.ichimoku) ichimoku = sanitizeIchimoku(saved.ichimoku);
@@ -1766,7 +1809,7 @@ function setupPinchZoom(container) {
             const w = parseInt(saved[k].width, 10);
             if (w >= 1 && w <= 4) indicatorConfig[k].width = w;
           }
-          if (saved[k].enabled && !indicatorConfig[k].enabled) setIndicatorVisible(k, true);
+          if (!!saved[k].enabled !== indicatorConfig[k].enabled) setIndicatorVisible(k, !!saved[k].enabled);
         });
       } finally {
         restoring = false;
@@ -1988,6 +2031,9 @@ function setupPinchZoom(container) {
       return {
         ...JSON.parse(JSON.stringify(indicatorConfig)),
         emaLines: getEmaLines(),
+        emaVisible: emaGroupOn,
+        emaTfs: emaTfs ? emaTfs.slice() : null,
+        emaPriceLabel,
         rsiExtras: getRsiExtras(),
         ichimoku: getIchimoku(),
       };
@@ -2139,6 +2185,7 @@ function mergeMaTrailCandles(latest) {
     function loadInitialData(candles) {
       currentCandles = candles.slice();
       restoreIndicatorPrefs(); // trước khi render để chỉ tính chỉ báo ĐÚNG 1 LẦN
+      syncEmaSeries(); // đổi khung giờ: ẩn / hiện EMA theo tab Visibility
       reconcileRsiTf(); // đổi khung giờ: tự gỡ / dựng lại RSI NĐQ theo tab Visibility
 
       candleSeries.setData(
@@ -2330,6 +2377,7 @@ function mergeMaTrailCandles(latest) {
       getIndicatorConfig,
       setEmaLines,
       setEmaGroupVisible,
+      setEmaSettings,
       setRsiExtras,
       setIchimoku,
       setVolumeVisible,

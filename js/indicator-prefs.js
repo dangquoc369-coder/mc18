@@ -1,47 +1,42 @@
 /**
  * indicator-prefs.js
  * Lưu lại chỉ báo (RSI/EMA/MACD/BB...) đang bật + period của từng pane,
- * để mở lại app vẫn giữ nguyên chỉ báo đang xem - KHÔNG bị reset về mặc
- * định như trước đây.
+ * để mở lại app vẫn giữ nguyên chỉ báo đang xem.
  *
- * "Khoá" theo đúng tài khoản đang đăng nhập (LoginModule.getStoredUsername()
- * - tên đã xác thực bằng PIN qua login.js): mỗi tài khoản có 1 key
- * localStorage RIÊNG, nên đổi sang tài khoản khác trên cùng máy sẽ KHÔNG
- * bị đọc nhầm chỉ báo của tài khoản trước đó. Nếu chưa đăng nhập (hoặc
- * WORKER_URL chưa cấu hình - xem login.js), storageKey() trả về null và
- * module này im lặng bỏ qua toàn bộ lưu/đọc - không có gì bị lưu "vô danh".
+ * Mỗi tài khoản (LoginModule.getStoredUsername()) có key localStorage riêng,
+ * chưa đăng nhập thì dùng key "_guest".
  */
 const IndicatorPrefsModule = (function () {
-  function storageKey() {
-    const username =
+  function username() {
+    const name =
       typeof LoginModule !== 'undefined' && LoginModule.getStoredUsername
         ? LoginModule.getStoredUsername()
         : null;
-    if (!username) return 'dq_tracker_indicator_prefs_v1_guest';
-    return `dq_tracker_indicator_prefs_v1_${username}`;
+    return name || 'guest';
   }
 
-  function loadAll() {
-    const key = storageKey();
-    if (!key) return {};
+  const storageKey = () => `dq_tracker_indicator_prefs_v1_${username()}`;
+
+  function read(key) {
     try {
       const raw = localStorage.getItem(key);
-      return raw ? JSON.parse(raw) : {};
+      return (raw && JSON.parse(raw)) || {};
     } catch (err) {
       console.error('[indicator-prefs.js] Lỗi khi đọc:', err);
       return {};
     }
   }
 
-  function saveAll(data) {
-    const key = storageKey();
-    if (!key) return;
+  function write(key, data) {
     try {
       localStorage.setItem(key, JSON.stringify(data));
     } catch (err) {
       console.error('[indicator-prefs.js] Lỗi khi lưu:', err);
     }
   }
+
+  const loadAll = () => read(storageKey());
+  const saveAll = (data) => write(storageKey(), data);
 
   function getPanePrefs(paneId) {
     return loadAll()[paneId] || null;
