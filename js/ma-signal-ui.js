@@ -146,6 +146,10 @@ const MaSignalUI = (function () {
         row('Độ dài cơ sở', num(c.baseLen, 110, 'id="inBase" min="1"')) +
         row('Độ dài tối đa', num(c.maxLen, 110, 'id="inMax" min="1"')) +
         crow(chk(c.showMa, 'id="inShowMa"'), 'Hiện đường MA trên chart') +
+        secTitle('Bộ lọc EMA') +
+        crow(chk(c.emaFilter, 'id="inEmaOn"'), 'Bật lọc EMA (BUY khi entry > EMA, SELL khi entry < EMA)') +
+        row('Độ dài EMA', num(c.emaLen, 110, 'id="inEmaLen" min="1"')) +
+        hint('Ví dụ EMA 200: chỉ nhận lệnh BUY khi giá vào nằm trên EMA200, chỉ nhận lệnh SELL khi giá vào nằm dưới EMA200.') +
         secTitle('Cắt lỗ ban đầu') +
         row('Cách đặt SL', sel([['swing', 'Đáy/đỉnh N nến'], ['atr', 'ATR × hệ số']], c.slMode, 'id="masSl"')) +
         row('Số nến (đáy/đỉnh)', num(c.slBars, 110, 'id="inSlBars" min="1"'), 'sl:swing') +
@@ -177,6 +181,7 @@ const MaSignalUI = (function () {
         crow(chk(st.showSl, 'id="sShowSl"'), 'Đường SL', col(st.slColor, 'id="sSl"')) +
         crow(chk(st.showTp, 'id="sShowTp"'), 'Đường TP', col(st.tpColor, 'id="sTp"')) +
         row('Độ dày đường', sel([0.5, 1, 1.5, 2, 3, 4].map((w) => [w, w + 'px']), st.lineWidth, 'id="sLw"')) +
+        crow(chk(st.showEma, 'id="sShowEma"'), 'Hiện đường EMA lọc trên chart', col(st.emaColor, 'id="sEma"')) +
         crow(chk(st.showZones, 'id="sZones"'), 'Tô nền vùng rủi ro / lợi nhuận', rng(st.zoneAlpha, 'id="sZoneA"'));
 
       // ---------- VISIBILITY ----------
@@ -250,6 +255,8 @@ const MaSignalUI = (function () {
         onlyProfit: q('#inOnlyProfit').checked,
         closeOnFlip: q('#inFlip').checked,
         reentry: q('#inReentry').checked,
+        emaFilter: q('#inEmaOn').checked,
+        emaLen: int('#inEmaLen', 200),
         backtest: q('#inBacktest').checked,
         style: {
           buyColor: q('#sBuy').value,
@@ -260,6 +267,8 @@ const MaSignalUI = (function () {
           slColor: q('#sSl').value,
           tpColor: q('#sTp').value,
           entryColor: q('#sEntry').value,
+          emaColor: q('#sEma').value,
+          showEma: q('#sShowEma').checked,
           lineWidth: flt('#sLw', 1),
           showEntry: q('#sShowEntry').checked,
           showSl: q('#sShowSl').checked,

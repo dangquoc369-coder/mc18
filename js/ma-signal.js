@@ -38,6 +38,8 @@ const MaSignalModule = (function () {
     onlyProfit: true, // chỉ dịch SL khi SL mới nằm trên giá vào (khoá lời)
     closeOnFlip: false, // đóng lệnh khi MACD đổi phe ngược
     reentry: true, // bị quét SL mà MACD chưa đổi phe -> vào lại cùng hướng
+    emaFilter: false, // bật bộ lọc EMA: BUY chỉ khi entry > EMA, SELL chỉ khi entry < EMA
+    emaLen: 200,
     backtest: false, // hiện bảng backtest: tổng R của mọi lệnh trên phần chart đã tải
     style: {
       buyColor: '#26a69a',
@@ -48,6 +50,8 @@ const MaSignalModule = (function () {
       slColor: '#ef5350',
       tpColor: '#26a69a',
       entryColor: '#787b86',
+      emaColor: '#2962ff',
+      showEma: true, // vẽ đường EMA lọc lên chart
       lineWidth: 1,
       showEntry: true,
       showSl: true,
@@ -118,6 +122,8 @@ const MaSignalModule = (function () {
       onlyProfit: bool(s.onlyProfit, d.onlyProfit),
       closeOnFlip: bool(s.closeOnFlip, d.closeOnFlip),
       reentry: bool(s.reentry, d.reentry),
+      emaFilter: bool(s.emaFilter, d.emaFilter),
+      emaLen: int(s.emaLen, d.emaLen, 1, 2000),
       backtest: bool(s.backtest, d.backtest),
       style: {
         buyColor: col('buyColor'),
@@ -128,6 +134,8 @@ const MaSignalModule = (function () {
         slColor: col('slColor'),
         tpColor: col('tpColor'),
         entryColor: col('entryColor'),
+        emaColor: col('emaColor'),
+        showEma: bool(ss.showEma, ds.showEma),
         lineWidth: flt(ss.lineWidth, ds.lineWidth, 0.5, 4),
         showEntry: bool(ss.showEntry, ds.showEntry),
         showSl: bool(ss.showSl, ds.showSl),
@@ -180,7 +188,8 @@ const MaSignalModule = (function () {
       const len = Math.min(cfg.baseLen + count[i] - 1, cfg.maxLen);
       if (len >= 1 && i >= len - 1) ma[i] = (pre[i + 1] - pre[i + 1 - len]) / len;
     }
-    return { bull, count, ma };
+    const emaF = cfg.emaFilter ? emaSeeded(closes, cfg.emaLen) : null;
+    return { bull, count, ma, emaF };
   }
 
   /** Tra nến khung trailing chứa mốc thời gian t (nến mở cửa gần nhất có time <= t). */
@@ -306,6 +315,13 @@ const trailStart =
 
       if (trailStart !== null && bar.time < trailStart) continue;
       const entry = next.open;
+
+      // Bộ lọc EMA: BUY chỉ khi entry > EMA, SELL chỉ khi entry < EMA
+      if (cfg.emaFilter && comp.emaF) {
+        if (b < cfg.emaLen) continue; // EMA chưa đủ nến khởi động
+        const e = comp.emaF[b];
+        if (dir === 1 ? !(entry > e) : !(entry < e)) continue;
+      }
       let sl;
       if (cfg.slMode === 'atr') {
         const a = atr ? atr[b] : null;
@@ -444,6 +460,27 @@ const trailStart =
             ctx.lineTo(x1, y1);
             ctx.stroke();
           }
+        }
+
+                // ---- 1b) Đường EMA lọc ----
+        if (cfg.emaFilter && st.showEma && comp.emaF) {
+          curW = crispPx(1.5);
+          ctx.lineWidth = curW;
+          ctx.strokeStyle = st.emaColor;
+          ctx.beginPath();
+          let started = false;
+          for (let i = Math.max(from, cfg.emaLen); i <= to; i++) {
+            const x = X(i);
+            const y = Y(comp.emaF[i]);
+            if (x === null || y === null) continue;
+            if (!started) {
+              ctx.moveTo(x, y);
+              started = true;
+            } else {
+              ctx.lineTo(x, y);
+            }
+          }
+          if (started) ctx.stroke();
         }
 
         curW = lw;

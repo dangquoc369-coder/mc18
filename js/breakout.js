@@ -34,6 +34,8 @@ const BreakoutModule = (function () {
     trailTf: '1h', // khung nến dùng để dời SL
     onlyProfit: true, // chỉ dịch SL khi SL mới nằm trên giá vào (khoá lời)
     closeOnFlip: false, // đóng lệnh ảo khi MACD đổi phe ngược chiều lệnh
+    emaFilter: false, // bật bộ lọc EMA: BUY chỉ khi entry > EMA, SELL chỉ khi entry < EMA
+    emaLen: 200,
     backtest: false, // hiện bảng backtest: tổng R của mọi lệnh trên phần chart đã tải
     macdFast: 44,
     macdSlow: 88,
@@ -44,6 +46,8 @@ const BreakoutModule = (function () {
       slColor: '#ef5350',
       tpColor: '#26a69a', // màu điểm thoát / SL khi lệnh thắng (đã khoá lời)
       entryColor: '#787b86',
+      emaColor: '#2962ff',
+      showEma: true,
       lineWidth: 1,
       showLabels: true, // nhãn BUY / SELL
       showEntry: true, // đường giá vào
@@ -107,6 +111,8 @@ const BreakoutModule = (function () {
       trailTf: typeof s.trailTf === 'string' && tfSeconds(s.trailTf) > 0 ? s.trailTf : d.trailTf,
       onlyProfit: bool(s.onlyProfit, d.onlyProfit),
       closeOnFlip: bool(s.closeOnFlip, d.closeOnFlip),
+      emaFilter: bool(s.emaFilter, d.emaFilter),
+      emaLen: int(s.emaLen, d.emaLen, 1, 2000),
       backtest: bool(s.backtest, d.backtest),
       macdFast: int(s.macdFast, d.macdFast, 1, 500),
       macdSlow: int(s.macdSlow, d.macdSlow, 1, 500),
@@ -117,6 +123,8 @@ const BreakoutModule = (function () {
         slColor: col('slColor'),
         tpColor: col('tpColor'),
         entryColor: col('entryColor'),
+        emaColor: col('emaColor'),
+        showEma: bool(ss.showEma, ds.showEma),
         lineWidth: int(ss.lineWidth, ds.lineWidth, 1, 4),
         showLabels: bool(ss.showLabels, ds.showLabels),
         showEntry: bool(ss.showEntry, ds.showEntry),
@@ -295,7 +303,7 @@ const BreakoutModule = (function () {
         const crispPx = (w) => Math.max(1, Math.round(w * hr));
         const snapV = (v, wPx) => (wPx % 2 === 1 ? Math.floor(v) + 0.5 : Math.round(v));
         const lw = crispPx(st.lineWidth);
-        const curW = lw;
+        let curW = lw;
         const X = (i) => {
         const x = ts.logicalToCoordinate(i);
         return x === null ? null : snapV(x * hr, curW);
@@ -310,8 +318,27 @@ ctx.save();
 ctx.lineJoin = 'round';
 ctx.lineCap = 'butt';
 
-        ctx.save();
-        ctx.lineJoin = 'round';
+                // Đường EMA lọc
+        if (cfg.emaFilter && st.showEma && s.ema) {
+          curW = crispPx(1.5);
+          ctx.lineWidth = curW;
+          ctx.strokeStyle = st.emaColor;
+          ctx.beginPath();
+          let started = false;
+          for (let i = Math.max(from, cfg.emaLen); i <= Math.min(to, s.ema.length - 1); i++) {
+            const x = X(i);
+            const y = Y(s.ema[i]);
+            if (x === null || y === null) continue;
+            if (!started) {
+              ctx.moveTo(x, y);
+              started = true;
+            } else {
+              ctx.lineTo(x, y);
+            }
+          }
+          if (started) ctx.stroke();
+          curW = lw;
+        }
 
         s.trades.forEach((t) => {
           const endIdx = t.exitIdx !== null ? t.exitIdx : n - 1;
@@ -469,6 +496,7 @@ ctx.lineCap = 'butt';
     let trades = [];
     let current = null; // lệnh đang mở
     let lastCandles = null; // nến entry của lần chạy gần nhất (primitive dùng để đặt nhãn)
+    let lastEma = null; // EMA lọc của lần chạy gần nhất (để primitive vẽ)
 
     // Trạng thái lệnh đang mở (getMarketStatus đọc)
     let activeTradeOpen = false;
@@ -505,6 +533,7 @@ ctx.lineCap = 'butt';
       prim = new BreakoutTradePrimitive(() => ({
         cfg: CONFIG,
         candles: lastCandles,
+        ema: lastEma,
         trades,
         visible,
       }));
@@ -519,6 +548,7 @@ ctx.lineCap = 'butt';
       trades = [];
       current = null;
       lastCandles = null;
+      lastEma = null;
       activeTradeOpen = false;
       if (prim) prim.requestRedraw();
     }
@@ -531,6 +561,7 @@ ctx.lineCap = 'butt';
       activeRisk = 0;
       current = null;
       trades = [];
+      lastEma = null;
     }
 
     function openTrade(idx, time, direction, entryPrice, slDistance) {
@@ -672,6 +703,9 @@ const trailLookup = trailSeries ? makeLookup(trailSeries) : null;
           ? macdBull(entryClosed, CONFIG.macdFast, CONFIG.macdSlow, CONFIG.macdSig)
           : null;
 
+      // EMA lọc: BUY chỉ khi giá vào > EMA, SELL chỉ khi giá vào < EMA
+      const emaF = CONFIG.emaFilter ? emaSeeded(entryCandles.map((c) => c.close), CONFIG.emaLen) : null;
+      lastEma = emaF;
       let lastLoopSignal = null;
 
       for (let i = 0; i < entryClosed.length; i++) {
@@ -724,6 +758,12 @@ if (trailStart !== null && bar.time < trailStart) continue;
         if (bar.close > zone.maxHigh) direction = 1;
         else if (bar.close < zone.minLow) direction = -1;
         if (direction === 0) continue;
+
+        // Bộ lọc EMA
+        if (emaF) {
+          if (i < CONFIG.emaLen) continue; // EMA chưa đủ nến khởi động
+          if (direction === 1 ? !(bar.close > emaF[i]) : !(bar.close < emaF[i])) continue;
+        }
 
         if (current && direction === current.dir) continue;
         if (blockedDir === direction) continue;

@@ -142,6 +142,10 @@ const BreakoutUI = (function () {
         secTitle('Vùng breakout') +
         row('Số nến khung trend', num(pane.lookbackCandles, 110, 'id="inLookback" min="1" max="20"')) +
         hint('BUY/SELL khi nến khung vào lệnh ĐÓNG cửa vượt đỉnh / thủng đáy của N nến khung trend gần nhất. Khung trend tự suy ra từ khung chart (vd H1 → D1).') +
+        secTitle('Bộ lọc EMA') +
+        crow(chk(c.emaFilter, 'id="inEmaOn"'), 'Bật lọc EMA (BUY khi entry > EMA, SELL khi entry < EMA)') +
+        row('Độ dài EMA', num(c.emaLen, 110, 'id="inEmaLen" min="1"')) +
+        hint('Ví dụ EMA 200: chỉ nhận lệnh BUY khi giá vào nằm trên EMA200, chỉ nhận lệnh SELL khi giá vào nằm dưới EMA200.') +
         secTitle('Cắt lỗ ban đầu (ATR)') +
         row('Nguồn tính ATR', sel([['entry', 'Khung vào lệnh (mặc định)'], ['higher', 'Khung trend'], ['custom', 'Khung tuỳ chọn riêng']], pane.slMode, 'id="bkoSl"')) +
         row('Khung tính ATR', sel(slTfList, pane.slTimeframe || '1h', 'id="inSlTf"'), 'sl:custom') +
@@ -174,6 +178,7 @@ const BreakoutUI = (function () {
         crow(chk(st.showEntry, 'id="sShowEntry"'), 'Đường giá vào', col(st.entryColor, 'id="sEntry"')) +
         crow(chk(st.showSl, 'id="sShowSl"'), 'Đường SL (bậc thang theo trailing)', col(st.slColor, 'id="sSl"')) +
         row('Độ dày đường', sel([1, 2, 3, 4].map((w) => [w, w + 'px']), st.lineWidth, 'id="sLw"')) +
+        crow(chk(st.showEma, 'id="sShowEma"'), 'Hiện đường EMA lọc trên chart', col(st.emaColor, 'id="sEma"')) +
         crow(chk(st.showZones, 'id="sZones"'), 'Tô nền vùng rủi ro / lợi nhuận', rng(st.zoneAlpha, 'id="sZoneA"')) +
         secTitle('Điểm thoát lệnh') +
         crow(chk(st.showExit, 'id="sShowExit"'), 'Hiện điểm thoát lệnh (chạm SL / đảo lệnh / MACD đổi phe)') +
@@ -261,6 +266,8 @@ const BreakoutUI = (function () {
         trailTf: q('#inTrailTf').value,
         onlyProfit: q('#inOnlyProfit').checked,
         closeOnFlip: q('#inFlip').checked,
+        emaFilter: q('#inEmaOn').checked,
+        emaLen: int('#inEmaLen', 200),
         backtest: q('#inBacktest').checked,
         macdFast: int('#inMFast', 44),
         macdSlow: int('#inMSlow', 88),
@@ -271,6 +278,8 @@ const BreakoutUI = (function () {
           slColor: q('#sSl').value,
           tpColor: q('#sWin').value,
           entryColor: q('#sEntry').value,
+          emaColor: q('#sEma').value,
+          showEma: q('#sShowEma').checked,
           lineWidth: int('#sLw', 1),
           showLabels: q('#sLabels').checked,
           showEntry: q('#sShowEntry').checked,
