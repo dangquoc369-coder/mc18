@@ -93,7 +93,14 @@ const DrawingModule = (function () {
     fontSize: 10,
     levels: DEFAULT_FIB_LEVELS,
   };
-
+  const FIBEXT_ENABLED = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1, 1.272, 1.618, 2.618];
+const FIBEXT_ALL = [...FIBEXT_ENABLED, 1.414, 2, 2.272, 2.414, 3, 3.272, 3.414, 3.618, 4, 4.236, 4.272, 4.414, 4.618, 4.764];
+const DEFAULT_FIBEXT_LEVELS = FIBEXT_ALL.map((l) => {
+  const f = DEFAULT_FIB_LEVELS.find((z) => z.level === l);
+  return { level: l, color: f ? f.color : '#787b86', enabled: FIBEXT_ENABLED.includes(l) };
+});
+const FIBEXT_DEFAULTS = { ...FIB_DEFAULTS, levels: DEFAULT_FIBEXT_LEVELS };
+const isFibType = (t) => t === 'fib' || t === 'fibextension';
   const LINE_STYLES = [['solid', 'Nét liền'], ['dashed', 'Nét đứt'], ['dotted', 'Chấm']];
 
   const ICON = {
@@ -172,6 +179,10 @@ textarea.dtv-input{width:100%;min-height:56px;resize:vertical;font-family:inheri
 .dtv-undo-toast button svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 @keyframes dtv-toast-in{from{opacity:0;transform:translateX(-50%) translateY(6px)}to{opacity:1;transform:translateX(-50%) translateY(0)}}
 .dtv-tb-btn.dtv-gear svg{width:15px;height:15px;stroke-width:1.8}
+.dtv-input[type=datetime-local]{width:182px;font-family:monospace}
+.dtv-modal .dtv-ctrls{flex-wrap:wrap;justify-content:flex-end}
+.dtv-te{position:absolute;z-index:9999;display:flex}
+.dtv-te textarea{box-sizing:content-box;min-width:120px;max-width:70vw;max-height:220px;resize:none;overflow:hidden;padding:6px 8px;font:13px/1.35 Inter,-apple-system,sans-serif;background:var(--bg-elevated,#1e222d);color:var(--text-primary,#fff);border:1px solid var(--accent-blue,#2962ff);border-radius:6px;outline:none;box-shadow:0 4px 16px rgba(0,0,0,.35)}
 `;
 
 function ensureStyles() {
@@ -184,6 +195,7 @@ function ensureStyles() {
 
   const hasLocalStore = () => typeof LocalStore !== 'undefined';
   const clone = (o) => JSON.parse(JSON.stringify(o));
+  const fibBaseFor = (type) => clone(type === 'fibextension' ? FIBEXT_DEFAULTS : FIB_DEFAULTS);
   const hex6 = (c, fb) => (/^#[0-9a-fA-F]{6}$/.test(c || '') ? c : fb || '#f2a339');
   const esc = (v) => String(v === undefined || v === null ? '' : v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
   const dashFor = (style) => (style === 'dashed' ? [6, 4] : style === 'dotted' ? [2, 3] : []);
@@ -197,7 +209,7 @@ function ensureStyles() {
   // ===================== KHO STYLE NHỚ THEO CÔNG CỤ (DÙNG CHUNG CẢ 4 PANE) =====================
   // Dạng: { trendline: {color,width,dashed,opacity}, fib: {...cấu hình Fib...}, long: {..., rr}, ... }
   const TOOL_STYLES_KEY = 'drawing_tool_styles';
-  const STYLE_KEYS = ['color', 'width', 'dashed', 'opacity', 'rr', 'lockRR', 'fill', 'textColor', 'fontSize', 'textH', 'textV', 'bold', 'italic', 'arrowEnd'];
+  const STYLE_KEYS = ['color', 'width', 'dashed', 'opacity', 'rr', 'lockRR', 'fill', 'textColor', 'fontSize', 'textH', 'textV', 'bold', 'italic', 'arrowEnd', 'bgOn', 'bgColor'];
   // Chữ ghi chú của Fib là riêng từng hình nên không nhớ
   const FIB_KEYS = Object.keys(FIB_DEFAULTS).filter((k) => k !== 'text');
   let toolStyles = null;
@@ -238,7 +250,7 @@ function ensureStyles() {
   function rememberStyle(d) {
     if (!d || !d.type) return;
     const s = {};
-    (d.type === 'fib' ? FIB_KEYS : STYLE_KEYS).forEach((k) => {
+    (isFibType(d.type) ? FIB_KEYS : STYLE_KEYS).forEach((k) => {
       if (d[k] !== undefined) s[k] = clone(d[k]);
     });
     getToolStyles()[d.type] = s;
@@ -663,6 +675,7 @@ function stampChanges(prevStr) {
         ...geom,
         color: defaultStyle.color,
         width: defaultStyle.width,
+        ...(type === 'fibextension' ? clone(FIBEXT_DEFAULTS) : {}),   // <-- THÊM
         ...base,
         ...styleOf(type),
         ...(pane.key !== 'main' ? { pane: pane.key } : {}),
@@ -1120,10 +1133,45 @@ function xToPointInfo(x) {
       return { cfg, x1, y1, x2, y2, xl, xr, rows };
     }
 
+    // Fib extension: mức 0 ở điểm 3, khoảng cách = p2 - p1 (Reverse đảo hướng)
+function computeFibExt(d, isPreview) {
+  if (!d.p1 || !d.p2 || !d.p3) return null;
+  const P = [d.p1, d.p2, d.p3];
+  const X = P.map((p) => pointToX(p));
+  const Y = P.map((p) => priceToY(p.price));
+  if ([...X, ...Y].some((v) => v === null || v === undefined)) return null;
+
+  const cfg = { ...FIBEXT_DEFAULTS, ...(isPreview ? styleOf('fibextension') : {}), ...d };
+  const { width } = getRect();
+  let xl = Math.min(...X);
+  let xr = Math.max(Math.max(...X), xl + 90);
+  if (cfg.extend === 'left' || cfg.extend === 'both') xl = 0;
+  if (cfg.extend === 'right' || cfg.extend === 'both') xr = width;
+
+  const diff = d.p2.price - d.p1.price;
+  const priceAt = (lvl) => (cfg.reverse ? d.p3.price - lvl * diff : d.p3.price + lvl * diff);
+
+  const rows = [];
+  (cfg.levels || [])
+    .filter((l) => l && l.enabled && Number.isFinite(l.level))
+    .sort((a, b) => a.level - b.level)
+    .forEach((l) => {
+      const price = priceAt(l.level);
+      const y = priceToY(price);
+      if (y !== null && y !== undefined) rows.push({ lvl: l.level, price, y, color: hex6(l.color, '#787b86') });
+    });
+
+  return {
+    cfg, x1: X[0], y1: Y[0], x2: X[1], y2: Y[1], xl, xr, rows,
+    trendPts: [{ x: X[0], y: Y[0] }, { x: X[1], y: Y[1] }, { x: X[2], y: Y[2] }],
+  };
+}
+
     function drawFib(g) {
       const { cfg, x1, y1, x2, y2, xl, xr, rows } = g;
       const { width } = getRect();
       const fs = Number(cfg.fontSize) || 10;
+      const tp = g.trendPts || [{ x: x1, y: y1 }, { x: x2, y: y2 }];
       ctx.shadowBlur = 0;
 
       // Nền giữa các mức
@@ -1140,8 +1188,8 @@ function xToPointInfo(x) {
         ctx.lineWidth = crispW(Number(cfg.levelsWidth) || 1);
         ctx.setLineDash(dashFor(cfg.trendStyle));
         ctx.beginPath();
-        ctx.moveTo(x1, y1);
-        ctx.lineTo(x2, y2);
+        ctx.moveTo(tp[0].x, tp[0].y);
+        for (let i = 1; i < tp.length; i++) ctx.lineTo(tp[i].x, tp[i].y);
         ctx.stroke();
       }
 
@@ -1187,7 +1235,7 @@ function xToPointInfo(x) {
 
       // Chữ ghi chú trên hình
       if (cfg.showText && cfg.text) {
-        const ys = rows.map((r) => r.y).concat([y1, y2]);
+        const ys = rows.map((r) => r.y).concat(tp.map((p) => p.y));
         const minY = Math.min(...ys), maxY = Math.max(...ys);
         let tx, align;
         if (cfg.textH === 'left') { tx = xl + 6; align = 'left'; }
@@ -1205,20 +1253,101 @@ function xToPointInfo(x) {
     const NOOP_DRAW = function () {};
  
 
+        const FONT_STACK = 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    const fontOf = (d, fs, defWeight = 500) => `${d.italic ? 'italic ' : ''}${d.bold ? 700 : defWeight} ${fs}px ${FONT_STACK}`;
+
+    // Kích thước khối chữ nhiều dòng của công cụ "Ghi chú"
+    function textMetrics(d) {
+      const fs = Number(d.fontSize) || 13;
+      const lh = Math.round(fs * 1.3);
+      const font = fontOf(d, fs);
+      const lines = String(d.text || '').split('\n');
+      ctx.save();
+      ctx.font = font;
+      const w = Math.max(1, ...lines.map((s) => ctx.measureText(s).width));
+      ctx.restore();
+      return { lines, fs, lh, font, w, h: lines.length * lh };
+    }
+
+    // Vị trí chữ trên đường ngang: tính theo bề rộng khung nhìn nên kéo chart vẫn luôn thấy chữ
+    function lineLabelLayout(d, y, W) {
+      const fs = Number(d.fontSize) || 12;
+      const lh = Math.round(fs * 1.3);
+      const font = fontOf(d, fs, 600);
+      const lines = String(d.text || '').split('\n');
+      ctx.save();
+      ctx.font = font;
+      const w = Math.max(1, ...lines.map((s) => ctx.measureText(s).width));
+      ctx.restore();
+      const h = lines.length * lh;
+      const H = d.textH || 'center';
+      const V = d.textV || 'top';
+      const pad = 8;
+      const left = H === 'left' ? pad : H === 'right' ? W - pad - w : (W - w) / 2;
+      const top = V === 'top' ? y - 4 - h : V === 'bottom' ? y + 4 : y - h / 2;
+      return { lines, fs, lh, font, w, h, left, top, H, V };
+    }
+
+    function drawLineLabel(d, y, W, baseColor) {
+      const L = lineLabelLayout(d, y, W);
+      const ax = L.H === 'left' ? L.left : L.H === 'right' ? L.left + L.w : L.left + L.w / 2;
+      ctx.save();
+      ctx.setLineDash([]);
+      ctx.shadowBlur = 0;
+      ctx.font = L.font;
+      ctx.textBaseline = 'alphabetic';
+      ctx.textAlign = L.H;
+      ctx.lineJoin = 'round';
+      ctx.miterLimit = 2;
+      L.lines.forEach((ln, i) => {
+        const by = L.top + i * L.lh + L.fs;
+        if (L.V === 'middle') {            // chữ nằm đè lên đường: viền nền để dễ đọc
+          ctx.strokeStyle = getThemeHaloColor();
+          ctx.lineWidth = 4;
+          strokeTextC(ln, ax, by);
+        }
+        ctx.fillStyle = d.textColor || baseColor;
+        fillTextC(ln, ax, by);
+      });
+      ctx.restore();
+    }
+
+    function hitLineLabel(d, dy, x, y) {
+      const L = lineLabelLayout(d, dy, getRect().width);
+      const m = 4;
+      return x >= L.left - m && x <= L.left + L.w + m && y >= L.top - m && y <= L.top + L.h + m;
+    }
+
     function drawShape(d, isPreview, idx) {
-  const noFill = d.fill === false && FILL_TOOLS.includes(d.type);
-  const c = ctx;
-  if (noFill) { c.fill = NOOP_DRAW; c.fillRect = NOOP_DRAW; }
-  snapOn = true;
-  try {
-    drawShapeInner(d, isPreview, idx);
-  } finally {
-    snapOn = false;
-    if (noFill) { delete c.fill; delete c.fillRect; }
-  }
-}
+      const noFill = d.fill === false && FILL_TOOLS.includes(d.type);
+      const c = ctx;
+      if (noFill) { c.fill = NOOP_DRAW; c.fillRect = NOOP_DRAW; }
+      snapOn = true;
+      try {
+        drawShapeInner(d, isPreview, idx);
+      } catch (err) {
+        console.warn('[drawing] lỗi vẽ', d && d.type, err); // 1 hình lỗi không làm chết cả vòng vẽ
+      } finally {
+        snapOn = false;
+        if (noFill) { delete c.fill; delete c.fillRect; }
+      }
+    }
  
     function drawShapeInner(d, isPreview, idx) {
+            // Công cụ 3 điểm khi mới có 2 điểm (preview cảm ứng): chỉ vẽ đường dẫn p1 -> p2
+      if (THREE_ANCHOR_TOOLS.includes(d.type) && !d.p3) {
+        const gx1 = pointToX(d.p1), gy1 = d.p1 ? priceToY(d.p1.price) : null;
+        const gx2 = pointToX(d.p2), gy2 = d.p2 ? priceToY(d.p2.price) : null;
+        if (isNum(gx1) && isNum(gy1) && isNum(gx2) && isNum(gy2)) {
+          ctx.save();
+          ctx.strokeStyle = 'rgba(242,163,57,0.75)';
+          ctx.lineWidth = crispW(1);
+          ctx.setLineDash([4, 4]);
+          ctx.beginPath(); ctx.moveTo(gx1, gy1); ctx.lineTo(gx2, gy2); ctx.stroke();
+          ctx.restore();
+        }
+        return;
+      }
       const isHovered = idx !== undefined && idx === hoveredDrawingIndex;
       const isSelected = idx !== undefined && idx === selectedDrawingIndex;
       const showHandles = isSelected || (isHovered && !isCoarsePointer() && !drawings[idx].locked);
@@ -1230,22 +1359,29 @@ function xToPointInfo(x) {
       const baseWidth = d.width || 1.5;
       ctx.strokeStyle = isPreview ? (baseColor === '#f2a339' ? 'rgba(242, 163, 57, 0.55)' : baseColor + '88') : baseColor;
 
-      snapW = d.type === 'fib' ? (Number(d.levelsWidth) || 1) : baseWidth;
+      snapW = isFibType(d.type) ? (Number(d.levelsWidth) || 1) : baseWidth;
 ctx.lineWidth = crispW(baseWidth);
 
       if (d.type === 'hline') {
         const y = priceToY(d.price);
         if (y === null || y === undefined) { ctx.restore(); return; }
+        const W = getRect().width;
         if (d.dashed !== false) ctx.setLineDash([4, 3]);
         ctx.beginPath();
         ctx.moveTo(0, y);
-        ctx.lineTo(getRect().width, y);
+        ctx.lineTo(W, y);
         ctx.stroke();
         ctx.setLineDash([]);
+
+        const hasText = !!(d.text && String(d.text).trim());
+        const priceRight = hasText && (d.textH || 'center') === 'left'; // nhường chỗ cho chữ nếu căn trái
         ctx.fillStyle = baseColor;
         ctx.font = '10px sans-serif';
-        fillTextC(formatPrice(d.price), 4, y - 4);
-        if (showHandles) drawHandle(getRect().width / 2, y);
+        ctx.textAlign = priceRight ? 'right' : 'left';
+        fillTextC(formatPrice(d.price), priceRight ? W - 4 : 4, y - 4);
+        ctx.textAlign = 'start';
+        if (hasText) drawLineLabel(d, y, W, baseColor);
+        if (showHandles) drawHandle(W / 2, y);
 
       } else if (d.type === 'vline') {
         const x = pointToX(d);
@@ -1399,37 +1535,57 @@ ctx.lineWidth = crispW(baseWidth);
         drawFib(g);
         if (showHandles) { drawHandle(g.x1, g.y1); drawHandle(g.x2, g.y2); }
 
-      } else if (d.type === 'fibextension') {
-        const x1 = pointToX(d.p1), y1 = priceToY(d.p1.price);
-        const x2 = pointToX(d.p2), y2 = priceToY(d.p2.price);
-        const x3 = pointToX(d.p3), y3 = priceToY(d.p3.price);
-        if ([x1, y1, x2, y2, x3, y3].some((v) => v === null || v === undefined)) { ctx.restore(); return; }
+       } else if (d.type === 'fibextension') {
+  const g = computeFibExt(d, isPreview);
+  if (!g) { ctx.restore(); return; }
+  if (isPreview) ctx.globalAlpha *= 0.8;
+  drawFib(g);
+  if (showHandles) {
+    g.trendPts.forEach((p) => drawHandle(p.x, p.y));
+  }
 
+        if (isPreview) ctx.globalAlpha *= 0.8;
         const diff = d.p2.price - d.p1.price;
-        const levels = [0, 0.382, 0.618, 1, 1.272, 1.618, 2.0, 2.618];
-        const spanStart = Math.min(x1, x2, x3);
-        const spanEnd = Math.max(x1, x2, x3) + Math.abs(x2 - x1) * 0.6 + 30;
+        const colorOf = (l) => { const f = DEFAULT_FIB_LEVELS.find((z) => z.level === l); return f ? f.color : '#787b86'; };
+        const xl = Math.min(x1, x2, x3);
+        const xr = Math.max(Math.max(x1, x2, x3), xl + 90);
+        const rows = FIBEXT_LEVELS
+          .map((l) => ({ lvl: l, price: d.p3.price + l * diff, color: colorOf(l) }))
+          .map((r) => ({ ...r, y: priceToY(r.price) }))
+          .filter((r) => isNum(r.y));
 
+        ctx.shadowBlur = 0;
+        // Nền giữa các mức
+        for (let i = 0; i < rows.length - 1; i++) {
+          ctx.fillStyle = toRGBA(rows[i + 1].color, 0.1);
+          ctx.fillRect(xl, Math.min(rows[i].y, rows[i + 1].y), xr - xl, Math.abs(rows[i + 1].y - rows[i].y));
+        }
+        // Đường dẫn p1 -> p2 -> p3
         ctx.setLineDash([4, 4]);
-        ctx.strokeStyle = isPreview ? 'rgba(242, 163, 57, 0.4)' : 'rgba(124, 132, 150, 0.5)';
-        ctx.beginPath();
-        ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.lineTo(x3, y3);
-        ctx.stroke();
-        ctx.setLineDash([]);
-
-        levels.forEach((lvl) => {
-          const price = d.p3.price + lvl * diff;
-          const y = priceToY(price);
-          if (y === null || y === undefined) return;
-          ctx.strokeStyle = isPreview ? 'rgba(242, 163, 57, 0.4)' : (lvl === 1 ? 'rgba(242, 163, 57, 0.9)' : 'rgba(124, 132, 150, 0.8)');
-          ctx.beginPath();
-          ctx.moveTo(spanStart, y);
-          ctx.lineTo(spanEnd, y);
-          ctx.stroke();
-          ctx.fillStyle = isPreview ? 'rgba(242, 163, 57, 0.6)' : '#7c8496';
-          ctx.font = '10px sans-serif';
-          fillTextC(`${lvl.toFixed(3)} (${formatPrice(price)})`, spanEnd + 4, y + 3);
+        ctx.strokeStyle = 'rgba(124,132,150,0.9)';
+        ctx.lineWidth = crispW(1);
+        ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.lineTo(x3, y3); ctx.stroke();
+        // Các mức
+        ctx.setLineDash(d.dashed ? [6, 4] : []);
+        ctx.lineWidth = crispW(baseWidth);
+        rows.forEach((r) => {
+          ctx.strokeStyle = r.color;
+          ctx.beginPath(); ctx.moveTo(xl, r.y); ctx.lineTo(xr, r.y); ctx.stroke();
         });
+        ctx.setLineDash([]);
+        // Nhãn "mức (giá)" bên trái
+        ctx.font = '11px sans-serif';
+        ctx.textBaseline = 'alphabetic';
+        rows.forEach((r) => {
+          const label = `${r.lvl} (${formatPrice(r.price)})`;
+          const w = ctx.measureText(label).width;
+          let lx = xl - 6, align = 'right';
+          if (lx - w < 0) { lx = xl + 4; align = 'left'; }
+          ctx.textAlign = align;
+          ctx.fillStyle = r.color;
+          fillTextC(label, lx, r.y - 3);
+        });
+        ctx.textAlign = 'start';
         if (showHandles) { drawHandle(x1, y1); drawHandle(x2, y2); drawHandle(x3, y3); }
 
       } else if (d.type === 'long' || d.type === 'short') {
@@ -1566,55 +1722,98 @@ ctx.lineWidth = crispW(baseWidth);
         const y = priceToY(d.p.price);
         if (x === null || y === null || x === undefined || y === undefined) { ctx.restore(); return; }
 
-        const fontSize = 13;
-        ctx.font = `500 ${fontSize}px Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+        const m = textMetrics(d);
+        ctx.font = m.font;
         ctx.textBaseline = 'alphabetic';
-
+        ctx.textAlign = 'left';
         const fillColor = d.color || getThemeTextColor();
-        const haloColor = getThemeHaloColor();
+        const rx = x - 5, ry = y - m.fs - 3, rw = m.w + 10, rh = m.h + 6;
 
+        if (d.bgOn) {
+          ctx.fillStyle = toRGBA(d.bgColor || '#2962ff', 0.9);
+          if (ctx.roundRect) { ctx.beginPath(); ctx.roundRect(rx, ry, rw, rh, 4); ctx.fill(); }
+          else ctx.fillRect(rx, ry, rw, rh);
+        }
         ctx.lineJoin = 'round';
         ctx.miterLimit = 2;
-        ctx.strokeStyle = haloColor;
-        ctx.lineWidth = 3;
-        strokeTextC(d.text, x, y);
-
-        ctx.fillStyle = fillColor;
-        fillTextC(d.text, x, y);
+        m.lines.forEach((ln, i) => {
+          const by = y + i * m.lh;
+          if (!d.bgOn) {
+            ctx.strokeStyle = getThemeHaloColor();
+            ctx.lineWidth = 3;
+            strokeTextC(ln, x, by);
+          }
+          ctx.fillStyle = fillColor;
+          fillTextC(ln, x, by);
+        });
 
         if (isSelected) {
-          const textWidth = ctx.measureText(d.text).width;
           ctx.strokeStyle = baseColor;
           ctx.lineWidth = 1;
           ctx.setLineDash([3, 3]);
-          ctx.strokeRect(x - 4, y - fontSize - 2, textWidth + 8, fontSize + 8);
+          ctx.strokeRect(rx, ry, rw, rh);
           ctx.setLineDash([]);
         }
-        const showHandles = isSelected || (isHovered && !isCoarsePointer() && !drawings[idx].locked);
         if (showHandles) drawHandle(x, y);
       }
       ctx.restore();
     }
 
 
-        let priceTagEl = null;
+    const DOWS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    let priceTagEl = null;
+    let timeTagEl = null;
+
+    function tagStyle() {
+      const th = (typeof ThemeModule !== 'undefined' && ThemeModule.getTheme()) || 'dark';
+      return `position:absolute;z-index:5;padding:0 6px;font:11px/18px sans-serif;color:#fff;background:${th === 'light' ? '#131722' : '#363a45'};pointer-events:none;white-space:nowrap;border-radius:2px`;
+    }
+
     function showPriceTag(label, y, plotH) {
       if (!priceTagEl) {
         priceTagEl = document.createElement('div');
-        priceTagEl.style.cssText = 'position:absolute;right:0;z-index:5;height:16px;line-height:16px;padding:0 4px;font:10px sans-serif;background:#f2a339;color:#0a0e14;pointer-events:none;white-space:nowrap';
         container.appendChild(priceTagEl);
       }
+      priceTagEl.style.cssText = tagStyle() + ';right:0;height:18px';
       priceTagEl.textContent = label;
-      priceTagEl.style.top = Math.min(Math.max(y - 8, 0), plotH - 16) + 'px';
+      priceTagEl.style.top = Math.min(Math.max(y - 9, 0), plotH - 18) + 'px';
       priceTagEl.style.display = 'block';
     }
     function hidePriceTag() { if (priceTagEl) priceTagEl.style.display = 'none'; }
 
+    // Giờ hiển thị theo UTC, khớp trục thời gian của chart
+    function fmtCrosshairTime(t) {
+      const step = barInterval(candleList(), true);
+      const d = new Date(t * 1000);
+      const p2 = (n) => String(n).padStart(2, '0');
+      let s = `${DOWS[d.getUTCDay()]} ${p2(d.getUTCDate())} ${MONTHS[d.getUTCMonth()]} '${String(d.getUTCFullYear()).slice(2)}`;
+      if (step < 86400) s += `  ${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}`;
+      return s;
+    }
+
+    function showTimeTag(label, x, plotW) {
+      if (!timeTagEl) {
+        timeTagEl = document.createElement('div');
+        container.appendChild(timeTagEl);
+      }
+      const axisH = Math.max(18, container.clientHeight - lastPlotH);
+      timeTagEl.style.cssText = tagStyle() + `;height:${axisH - 2}px;line-height:${axisH - 2}px;top:${lastPlotH + 1}px;left:0`;
+      timeTagEl.textContent = label;
+      const w = timeTagEl.offsetWidth;
+      timeTagEl.style.left = Math.min(Math.max(x - w / 2, 0), Math.max(0, plotW - w)) + 'px';
+      timeTagEl.style.display = 'block';
+    }
+    function hideTimeTag() { if (timeTagEl) timeTagEl.style.display = 'none'; }
+    function hideCrosshairTags() { hidePriceTag(); hideTimeTag(); }
+
     function drawCrosshair() {
-      if (!hoverPoint || currentTool === 'cursor') { hidePriceTag(); return; }
+      if (!hoverPoint || currentTool === 'cursor') { hideCrosshairTags(); return; }
       const { width, height } = getPlot();
       const { price } = hoverPoint;
-      const x = snapAt(hoverPoint.x, 1);
+      const tInfo = xToPointInfo(hoverPoint.x);
+const tX = isNum(tInfo.time) ? pointToX({ time: tInfo.time }) : null;
+const x = snapAt(isNum(tX) ? tX : hoverPoint.x, 1); // vạch dọc dính giữa nến như TradingView
       const y = snapAt(hoverPoint.y, 1);
 
       ctx.save();
@@ -1686,6 +1885,8 @@ ctx.lineWidth = crispW(baseWidth);
       } else {
         hidePriceTag();
       }
+      if (isNum(tInfo.time)) showTimeTag(fmtCrosshairTime(tInfo.time), x, width);
+      else hideTimeTag();
 
       if (pendingThirdPoint) {
         ctx.font = '10px sans-serif';
@@ -2041,7 +2242,7 @@ ctx.lineWidth = crispW(baseWidth);
         if (d.type === 'hline') {
           const dy = priceToY(d.price);
           if (dy !== null && Math.abs(dy - y) < hitTol()) return { index: i };
-
+          if (dy !== null && d.text && hitLineLabel(d, dy, x, y)) return { index: i };
         } else if (d.type === 'vline') {
           const dx_ = pointToX(d);
           if (dx_ !== null && Math.abs(dx_ - x) < hitTol()) return { index: i };
@@ -2094,7 +2295,22 @@ ctx.lineWidth = crispW(baseWidth);
             if (boundsHit(x, y, [x1, x2], [y1, y2], 8)) return { index: i };
           }
 
-        } else if (d.type === 'triangle' || d.type === 'channel' || d.type === 'fibextension') {
+          } else if (d.type === 'fibextension') {
+  const g = computeFibExt(d, false);
+  if (g) {
+    const tol = hitTol();
+    let hit = x >= g.xl - tol && x <= g.xr + tol && g.rows.some((r) => Math.abs(r.y - y) <= tol);
+    if (!hit && g.cfg.showTrendline) {
+      for (let k = 0; k < g.trendPts.length - 1 && !hit; k++) {
+        const a = g.trendPts[k], b = g.trendPts[k + 1];
+        hit = distToSegment(x, y, a.x, a.y, b.x, b.y) <= tol;
+      }
+    }
+    if (hit) return { index: i };
+  }
+
+} else if (d.type === 'triangle' || d.type === 'channel') {
+        } else if (d.type === 'triangle' || d.type === 'channel') {
           const pts = [d.p1, d.p2, d.p3].map((p) => ({ x: pointToX(p), y: priceToY(p.price) }));
           if (pts.every((p) => p.x !== null && p.y !== null)) {
             if (boundsHit(x, y, pts.map((p) => p.x), pts.map((p) => p.y), 8)) return { index: i };
@@ -2112,10 +2328,9 @@ ctx.lineWidth = crispW(baseWidth);
         } else if (d.type === 'text') {
           const tx = pointToX(d.p), ty = priceToY(d.p.price);
           if (tx !== null && ty !== null) {
-            ctx.font = '500 13px Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-            const w = ctx.measureText(d.text).width;
+            const m = textMetrics(d);
             const margin = 6;
-            if (x >= tx - margin && x <= tx + w + margin && y >= ty - 13 - margin && y <= ty + margin) return { index: i };
+            if (x >= tx - margin && x <= tx + m.w + margin && y >= ty - m.fs - margin && y <= ty - m.fs + m.h + margin) return { index: i };
           }
         }
       }
@@ -2200,56 +2415,97 @@ ctx.lineWidth = crispW(baseWidth);
       if (drawings[idx]) withPane(keyOfDrawing(drawings[idx]), () => boxTextInPane(idx));
     }
 
+    function openTextEditor({ left, top, value, placeholder, onFinish }) {
+  const wrap = document.createElement('div');
+  wrap.className = 'dtv-te';
+  const ta = document.createElement('textarea');
+  ta.value = value || '';
+  ta.placeholder = placeholder || 'Nhập chữ...';
+  ta.rows = 1;
+  ta.spellcheck = false;
+  wrap.appendChild(ta);
+  wrap.style.left = Math.max(4, Math.min(left, container.clientWidth - 200)) + 'px';
+  wrap.style.top = Math.max(4, Math.min(top, container.clientHeight - 60)) + 'px';
+  container.appendChild(wrap);
+
+  // Tự co giãn theo nội dung (cao + rộng)
+  const grow = () => {
+    const longest = Math.max(...ta.value.split('\n').map((s) => s.length), 0);
+    ta.style.width = Math.min(Math.max(longest + 3, 14), 60) + 'ch';
+    ta.style.height = 'auto';
+    const h = Math.min(ta.scrollHeight, 220);
+    ta.style.height = h + 'px';
+    ta.style.overflowY = ta.scrollHeight > 220 ? 'auto' : 'hidden';
+  };
+  ta.addEventListener('input', grow);
+  setTimeout(() => { ta.focus(); ta.select(); grow(); }, 50);
+
+  let done = false;
+  const finish = (save) => {
+    if (done) return;
+    done = true;
+    const v = ta.value;
+    wrap.remove();
+    onFinish(save, v);
+  };
+
+  ta.addEventListener('keydown', (ev) => {
+    ev.stopPropagation();
+    if (ev.isComposing || ev.keyCode === 229) return;   // đang gõ Telex/VNI dở: không chốt
+    if (ev.key === 'Escape') { ev.preventDefault(); finish(false); return; }
+    if (ev.key !== 'Enter') return;
+    // Máy tính: Enter = xong, Shift+Enter = xuống dòng.
+    // Điện thoại/tablet: phím Enter của bàn phím = xuống dòng, chạm ra ngoài = xong.
+    if (ev.ctrlKey || ev.metaKey || (!ev.shiftKey && !isCoarsePointer())) {
+      ev.preventDefault();
+      finish(true);
+    }
+  });
+  ['pointerdown', 'mousedown', 'click', 'touchstart'].forEach((evt) => wrap.addEventListener(evt, (ev) => ev.stopPropagation()));
+  ta.addEventListener('blur', () => finish(true));
+}
+
+    const cleanText = (v) => String(v).replace(/^\n+|\s+$/g, '');
+
+    function openBoxTextEditor(idx) {
+      if (drawings[idx]) withPane(keyOfDrawing(drawings[idx]), () => boxTextInPane(idx));
+    }
+
     function boxTextInPane(idx) {
       const d = drawings[idx];
-      if (!d || d.type !== 'rectangle') return;
-      const x1 = pointToX(d.p1), y1 = priceToY(d.p1.price);
-      const x2 = pointToX(d.p2), y2 = priceToY(d.p2.price);
-      if ([x1, y1, x2, y2].some((v) => v === null || v === undefined)) return;
+      if (!d || !['rectangle', 'hline', 'text'].includes(d.type)) return;
+      let left, top;
+      if (d.type === 'hline') {
+        const y = priceToY(d.price);
+        if (!isNum(y)) return;
+        left = getRect().width / 2 - 110;
+        top = pane.top + y - 60;
+      } else if (d.type === 'text') {
+        const x = pointToX(d.p), y = priceToY(d.p.price);
+        if (!isNum(x) || !isNum(y)) return;
+        left = x;
+        top = pane.top + y - 20;
+      } else {
+        const x1 = pointToX(d.p1), y1 = priceToY(d.p1.price);
+        const x2 = pointToX(d.p2), y2 = priceToY(d.p2.price);
+        if (![x1, y1, x2, y2].every(isNum)) return;
+        left = (x1 + x2) / 2 - 110;
+        top = pane.top + (y1 + y2) / 2 - 20;
+      }
       hideToolbar();
- 
-      const input = document.createElement('input');
-      input.type = 'text';
-      input.value = d.text || '';
-      input.placeholder = 'Nhập chữ trong hình...';
-      input.style.position = 'absolute';
-      input.style.left = `${Math.max(4, (x1 + x2) / 2 - 90)}px`;
-      input.style.top = `${Math.max(4, pane.top + (y1 + y2) / 2 - 14)}px`;
-      input.style.width = '180px';
-      input.style.background = 'var(--bg-elevated)';
-      input.style.color = 'var(--text-primary)';
-      input.style.border = '1px solid var(--accent-blue)';
-      input.style.borderRadius = '4px';
-      input.style.padding = '4px 8px';
-      input.style.fontSize = '12px';
-      input.style.zIndex = '9999';
-      container.appendChild(input);
-      setTimeout(() => { input.focus(); input.select(); }, 50);
- 
-      let done = false;
-      const finish = (save) => {
-        if (done) return;
-        done = true;
-        if (save) {
-          const v = input.value;
-          if (v.trim()) d.text = v; else delete d.text;
-        }
-        input.remove();
-        if (drawings[idx] === d) {
-          selectedDrawingIndex = idx;
-          showToolbar(idx);
-        }
-        redraw();
-        if (save) rememberStyle(d);
-      };
- 
-      input.addEventListener('keydown', (ev) => {
-        ev.stopPropagation();
-        if (ev.key === 'Enter') finish(true);
-        if (ev.key === 'Escape') finish(false);
+      openTextEditor({
+        left, top, value: d.text || '',
+        onFinish: (save, v) => {
+          if (save) {
+            const t = cleanText(v);
+            if (t) d.text = t;
+            else if (d.type !== 'text') delete d.text;
+          }
+          if (drawings[idx] === d) { selectedDrawingIndex = idx; showToolbar(idx); }
+          redraw();
+          if (save) rememberStyle(d);
+        },
       });
-      ['pointerdown', 'mousedown', 'click'].forEach((evt) => input.addEventListener(evt, (ev) => ev.stopPropagation()));
-      input.addEventListener('blur', () => finish(true));
     }
  
     function showToolbar(idx) {
@@ -2292,7 +2548,7 @@ ctx.lineWidth = crispW(baseWidth);
       toolbarEl.appendChild(makeToolbarSep());
 
       // Màu nét (Fib dùng màu riêng từng mức nên không hiện)
-      if (d.type !== 'fib') {
+      if (!isFibType(d.type)) {
         const colorWrap = document.createElement('label');
         colorWrap.className = 'dtv-tb-color';
         colorWrap.title = 'Màu';
@@ -2307,7 +2563,7 @@ ctx.lineWidth = crispW(baseWidth);
 
       // Độ dày nét
       if (d.type !== 'text') {
-        const isFibT = d.type === 'fib';
+        const isFibT = isFibType(d.type);
         const cur = isFibT ? d.levelsWidth || 1 : d.width || 1.5;
         const widths = [0.5, 1, 1.5, 2, 3, 4];
         if (!widths.includes(cur)) widths.push(cur);
@@ -2385,8 +2641,8 @@ ctx.lineWidth = crispW(baseWidth);
       }
 
       // Viết chữ trong hình chữ nhật
-      if (d.type === 'rectangle') {
-        toolbarEl.appendChild(makeToolbarBtn(ICON.textT, 'Viết chữ trong hình', () => openBoxTextEditor(idx), !!d.text));
+      if (['rectangle', 'hline', 'text'].includes(d.type)) {
+        toolbarEl.appendChild(makeToolbarBtn(ICON.textT, 'Viết / sửa chữ', () => openBoxTextEditor(idx), !!d.text));
       }
  
       // Cài đặt chi tiết (bánh răng)
@@ -2534,9 +2790,9 @@ ctx.lineWidth = crispW(baseWidth);
 
       if (d.type === 'text') {
         html += `
-          <div class="dtv-modal-row">
+          <div class="dtv-modal-row" style="align-items:flex-start">
             <span>Nội dung</span>
-            <input type="text" id="gText" class="dtv-input" style="width:220px" value="${esc(d.text)}">
+            <textarea id="gText" class="dtv-input" style="width:240px" rows="3">${esc(d.text)}</textarea>
           </div>`;
       }
 
@@ -2573,13 +2829,27 @@ ctx.lineWidth = crispW(baseWidth);
         </div>`;
       }
  
+            if (d.type === 'text') {
+        html += `
+        <div class="dtv-modal-row"><span>Cỡ chữ</span>
+          <div class="dtv-ctrls">
+            ${selectHTML('gTxSize', [10, 11, 12, 13, 14, 16, 18, 20, 24, 32, 48].map((n) => [n, n]), d.fontSize || 13)}
+            <label class="dtv-check"><input type="checkbox" id="gTxBold" ${d.bold ? 'checked' : ''}><span><b>B</b></span></label>
+            <label class="dtv-check"><input type="checkbox" id="gTxItalic" ${d.italic ? 'checked' : ''}><span><i>I</i></span></label>
+          </div>
+        </div>
+        <div class="dtv-modal-row">
+          <label class="dtv-check"><input type="checkbox" id="gTxBg" ${d.bgOn ? 'checked' : ''}><span>Nền sau chữ</span></label>
+          <div class="dtv-ctrls"><input type="color" id="gTxBgColor" class="dtv-color" value="${hex6(d.bgColor, '#2962ff')}"></div>
+        </div>`;
+      }
       if (d.type === 'path') {
         html += `<div class="dtv-modal-row"><label class="dtv-check"><input type="checkbox" id="gArrow" ${d.arrowEnd !== false ? 'checked' : ''}><span>Mũi tên ở điểm cuối</span></label></div>`;
       }
-      if (d.type === 'rectangle') {
+      if (d.type === 'rectangle' || d.type === 'hline') {
         html += `
         <div class="dtv-modal-sep"></div>
-        <div class="dtv-modal-row"><span>Chữ trong hình</span></div>
+        <div class="dtv-modal-row"><span>${d.type === 'hline' ? 'Chữ trên đường (luôn hiện khi kéo chart)' : 'Chữ trong hình'}</span></div>
         <textarea id="gBoxText" class="dtv-input" placeholder="Nhập chữ...">${esc(d.text || '')}</textarea>
         <div class="dtv-modal-row">
           <span>Màu chữ</span>
@@ -2597,7 +2867,7 @@ ctx.lineWidth = crispW(baseWidth);
           <span>Căn chữ</span>
           <div class="dtv-ctrls">
             ${selectHTML('gBoxH', [['left', 'Trái'], ['center', 'Giữa'], ['right', 'Phải']], d.textH || 'center')}
-            ${selectHTML('gBoxV', [['top', 'Trên'], ['middle', 'Giữa'], ['bottom', 'Dưới']], d.textV || 'middle')}
+            ${selectHTML('gBoxV', [['top', 'Trên'], ['middle', 'Giữa'], ['bottom', 'Dưới']], d.textV || (d.type === 'hline' ? 'top' : 'middle'))}
           </div>
         </div>`;
       }
@@ -2614,18 +2884,20 @@ ctx.lineWidth = crispW(baseWidth);
 
     function renderCoordinatesHTML(d) {
       const defs = getAnchorDefs(d);
+      const toInput = (t) => (typeof t === 'number' && Number.isFinite(t) ? new Date(t * 1000).toISOString().slice(0, 16) : '');
       let html = defs
         .map((a) => {
           const target = anchorTarget(d, a.key);
           if (!target) return '';
-          const lg = target.time !== undefined && target.time !== null ? timeToLogical(target.time) : null;
-const bar = lg !== null ? Math.round(lg * 100) / 100 : '';
+          if ((target.time === undefined || target.time === null) && target.logicalIndex !== undefined && target.logicalIndex !== null) {
+            target.time = logicalToTime(target.logicalIndex); // hình cũ chỉ có số nến
+          }
           return `
           <div class="dtv-modal-row">
             <span>${a.label}</span>
             <div class="dtv-ctrls">
               ${a.price ? `<label class="dtv-mini">Giá <input type="number" step="any" class="dtv-input coord" data-key="${a.key}" data-field="price" value="${esc(target.price)}"></label>` : ''}
-              ${a.bar ? `<label class="dtv-mini">Nến <input type="number" step="any" class="dtv-input coord" data-key="${a.key}" data-field="logicalIndex" value="${esc(bar)}"></label>` : ''}
+              ${a.bar ? `<label class="dtv-mini">Thời gian (UTC) <input type="datetime-local" class="dtv-input coord" data-key="${a.key}" data-field="time" value="${toInput(target.time)}"></label>` : ''}
             </div>
           </div>`;
         })
@@ -2661,7 +2933,7 @@ const bar = lg !== null ? Math.round(lg * 100) / 100 : '';
       if (!d) return;
       hideToolbar();
 
-      const isFib = d.type === 'fib';
+      const isFib = isFibType(d.type);
       const cfg = isFib ? computeFibCfg(d) : null;
 
       const backdrop = document.createElement('div');
@@ -2777,10 +3049,10 @@ const bar = lg !== null ? Math.round(lg * 100) / 100 : '';
             const t = {};
             collectFibInto(t);
             delete t.text; // chữ ghi chú là riêng từng hình
-            setToolStyle('fib', t);
-          } else if (action === 'reset') {
-            resetToolStyles('fib');
-            Object.assign(d, clone({ ...FIB_DEFAULTS, levels: DEFAULT_FIB_LEVELS }));
+            setToolStyle(d.type, t);                       // <-- d.type thay vì 'fib'
+} else if (action === 'reset') {
+  resetToolStyles(d.type);                       // <-- d.type
+  Object.assign(d, fibBaseFor(d.type));
             commitHistory();
             backdrop.remove();
             document.removeEventListener('keydown', onKey, true);
@@ -2820,20 +3092,29 @@ const bar = lg !== null ? Math.round(lg * 100) / 100 : '';
           if (tc.toLowerCase() === hex6(d.color, '#f2a339').toLowerCase()) delete d.textColor; else d.textColor = tc;
         }
  
+          if (q('#gTxSize')) {
+          d.fontSize = parseInt(q('#gTxSize').value, 10) || 13;
+          d.bold = q('#gTxBold').checked;
+          d.italic = q('#gTxItalic').checked;
+          d.bgOn = q('#gTxBg').checked;
+          d.bgColor = q('#gTxBgColor').value;
+        }
         // Coordinates (chỉ ghi đè ô nào người dùng đã sửa)
-        qa('.coord').forEach((input) => {
-          if (input.value === input.defaultValue) return;
-          const v = parseFloat(input.value);
-          if (!Number.isFinite(v)) return;
+                qa('.coord').forEach((input) => {
+          if (input.value === input.defaultValue) return; // chỉ ghi đè ô người dùng đã sửa
           const target = anchorTarget(d, input.dataset.key);
-          if (target) {
-  if (input.dataset.field === 'logicalIndex') {
-    target.time = logicalToTime(v);
-    delete target.logicalIndex;
-  } else {
-    target[input.dataset.field] = v;
-  }
-}
+          if (!target) return;
+          if (input.dataset.field === 'time') {
+            const ms = Date.parse(input.value + ':00Z');
+            if (!Number.isFinite(ms)) return;
+            const sec = ms / 1000;
+            const l = timeToLogical(sec);
+            target.time = l === null ? sec : logicalToTime(l); // tự dính về nến chứa mốc giờ đó
+            delete target.logicalIndex;
+          } else {
+            const v = parseFloat(input.value);
+            if (Number.isFinite(v)) target[input.dataset.field] = v;
+          }
         });
           if (q('#gLockRR')) {
           const on = q('#gLockRR').checked;
@@ -2860,59 +3141,25 @@ const bar = lg !== null ? Math.round(lg * 100) / 100 : '';
     }
 
     // Lấy cấu hình Fib hiện tại của hình (đã điền mặc định cho hình cũ)
-    function computeFibCfg(d) {
-      return { ...clone({ ...FIB_DEFAULTS, levels: DEFAULT_FIB_LEVELS }), ...clone(d) };
-    }
+function computeFibCfg(d) {
+  return { ...fibBaseFor(d.type), ...clone(d) };
+}
 
     // ===================== NHẬP GHI CHÚ =====================
     function openTextInputAt(screenXY, pt) {
       const textPane = pane.key;
-      const input = document.createElement('input');
-      input.type = 'text';
-      input.placeholder = 'Nhập ghi chú...';
-      input.style.position = 'absolute';
-      input.style.left = `${screenXY.x}px`;
-      input.style.top = `${screenXY.y}px`;
-      input.style.background = 'var(--bg-elevated)';
-      input.style.color = 'var(--text-primary)';
-      input.style.border = '1px solid var(--accent-blue)';
-      input.style.borderRadius = '4px';
-      input.style.padding = '4px 8px';
-      input.style.fontSize = '12px';
-      input.style.zIndex = '9999';
-
-      container.appendChild(input);
-      setTimeout(() => { input.focus(); }, 50);
-
-      let submitted = false;
-      const submitText = () => {
-        if (submitted) return;
-        submitted = true;
-        const val = input.value.trim();
-        if (val) {
-          withPane(textPane, () => drawings.push(newDrawing('text', { text: val, p: pt })));
-          redraw();
-        }
-        input.remove();
-        returnToCursorAfterDraw();
-      };
-
-      input.addEventListener('keydown', (ev) => {
-        ev.stopPropagation();
-        if (ev.key === 'Enter') submitText();
-        if (ev.key === 'Escape') {
-          submitted = true;
-          input.remove();
+      openTextEditor({
+        left: screenXY.x, top: screenXY.y, value: '',
+        onFinish: (save, v) => {
+          const t = cleanText(v);
+          if (save && t) {
+            withPane(textPane, () => drawings.push(newDrawing('text', { text: t, p: pt })));
+            redraw();
+          }
           returnToCursorAfterDraw();
-        }
+        },
       });
-
-      input.addEventListener('pointerdown', (ev) => ev.stopPropagation());
-      input.addEventListener('mousedown', (ev) => ev.stopPropagation());
-      input.addEventListener('click', (ev) => ev.stopPropagation());
-      input.addEventListener('blur', submitText);
     }
-    
         // ===================== VẼ CẢM ỨNG KIỂU TRADINGVIEW MOBILE =====================
     const TOUCH_MOVE_THRESHOLD = 8; // px: kéo ít hơn mức này vẫn tính là "chạm"
     let touchCursor = null;         // {x, y} vị trí crosshair (toạ độ canvas)

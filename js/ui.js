@@ -745,12 +745,15 @@ const UI = (function () {
   /* ===================== FOCUS / HEADER PANE ===================== */
 
   function bindPaneFocusClicks() {
-    Store.getState().panes.forEach((pane) => {
-      const el = document.getElementById(pane.id);
-      if (!el) return;
-      el.addEventListener('click', () => Store.setActivePane(pane.id));
-    });
-  }
+  Store.getState().panes.forEach((pane) => {
+    const el = document.getElementById(pane.id);
+    if (!el) return;
+    const focus = () => Store.setActivePane(pane.id);
+    // pointerdown + capture: chạy trước khi chart chặn cử chỉ, nên chạm vào nến cũng chuyển ô
+    el.addEventListener('pointerdown', focus, true);
+    el.addEventListener('click', focus);
+  });
+}
 
   function highlightActivePaneBorder(activePaneId) {
     Store.getState().panes.forEach((pane) => {
