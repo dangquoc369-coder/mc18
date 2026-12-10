@@ -32,6 +32,39 @@ const LoginModule = (function () {
   const WORKER_URL = 'https://dq-tracker-push.quocngyendanght.workers.dev';
   const DEVICE_ID_KEY = 'dq_tracker_device_id_v1'; // PHẢI khớp push-sync.js
 
+  const TOKEN_KEY = 'dq_tracker_auth_token_v1';
+  const nativeFetch = window.fetch.bind(window);
+  let askedForPin = false;
+
+  function getToken() {
+    try { return localStorage.getItem(TOKEN_KEY); } catch (err) { return null; }
+  }
+
+  // Tự gắn token vào mọi request tới Worker (push-sync, draw-sync, nhật ký lệnh...
+  // không cần sửa). Server trả 401 -> hỏi lại PIN 1 lần.
+  window.fetch = async function (input, init = {}) {
+    const url = String(input && input.url ? input.url : input);
+    const path = url.startsWith(WORKER_URL + '/') ? url.slice(WORKER_URL.length) : '';
+    if (!path || /^\/+(api\/)?(login|oanda|vapid)/.test(path)) return nativeFetch(input, init);
+
+    const token = getToken();
+    if (token) {
+      const headers = new Headers(init.headers || (input && input.headers) || {});
+      headers.set('Authorization', 'Bearer ' + token);
+      init = { ...init, headers };
+    }
+    const res = await nativeFetch(input, init);
+    const username = getStoredUsername();
+    if (res.status === 401 && username && !askedForPin) {
+      askedForPin = true;
+      showLoginOverlay('Vui lòng nhập lại PIN để tiếp tục đồng bộ.');
+      const nameInput = document.getElementById('loginUsername');
+      const pinInput = document.getElementById('loginPin');
+      if (nameInput && pinInput) { nameInput.value = username; pinInput.focus(); }
+    }
+    return res;
+  };
+
   function isConfigured() {
     return !!WORKER_URL && WORKER_URL.startsWith('https://');
   }
@@ -55,6 +88,7 @@ const LoginModule = (function () {
   function clearStoredUsername() {
     try {
       localStorage.removeItem(DEVICE_ID_KEY);
+      localStorage.removeItem(TOKEN_KEY);
     } catch (err) {
       // bỏ qua
     }
@@ -237,6 +271,10 @@ const LoginModule = (function () {
       }
 
       setStoredUsername(data.deviceId);
+      try {
+        if (data.token) localStorage.setItem(TOKEN_KEY, data.token);
+        else localStorage.removeItem(TOKEN_KEY);
+      } catch (e) { /* bỏ qua */ }
       // Reload để push-sync.js và các module khác chạy với tài khoản vừa đăng nhập
       window.location.reload();
     } catch (err) {

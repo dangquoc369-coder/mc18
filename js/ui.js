@@ -438,7 +438,7 @@ const UI = (function () {
     };
     const histEl = document.createElement('div');
     histEl.className = 'draw-flyout-category';
-    histEl.innerHTML = '<div class="draw-flyout-category-title">Hoàn tác (tối đa 5 bước)</div>';
+    histEl.innerHTML = '<div class="draw-flyout-category-title">Hoàn tác (tối đa 100 bước)</div>';
     const histSeg = document.createElement('div');
     histSeg.className = 'draw-magnet-seg';
     const undoBtn = document.createElement('button');
