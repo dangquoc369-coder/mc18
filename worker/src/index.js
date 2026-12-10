@@ -178,7 +178,7 @@ function mergeDrawPayload(a, b) {
 function withCors(resp) {
   resp.headers.set('Access-Control-Allow-Origin', '*');
   resp.headers.set('Access-Control-Allow-Methods', 'GET,POST,DELETE,OPTIONS'); // ← thêm DELETE
-  resp.headers.set('Access-Control-Allow-Headers', 'Content-Type');
+  resp.headers.set('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Trades-Key');
   return resp;
 }
 
@@ -265,6 +265,52 @@ async function hashPin(pin) {
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+// ===== XÁC THỰC: đăng nhập đúng PIN -> nhận token; mọi API dữ liệu riêng bắt buộc có token =====
+const LOGIN_MAX_FAILS = 5;
+const LOGIN_LOCK_SECONDS = 15 * 60;
+const PRIVATE_PATHS = ['/subscribe', '/alerts', '/signals', '/tasks', '/setup', '/trades', '/drawings'];
+
+// Token = HMAC(bí mật của server, tên) -> không cần lưu KV. Đổi AUTH_SECRET = đăng xuất tất cả.
+async function makeToken(env, username) {
+  const secret = env.AUTH_SECRET || env.VAPID_PRIVATE_KEY;
+  if (!secret) throw new Error('Thiếu AUTH_SECRET');
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const sig = await crypto.subtle.sign('HMAC', key, enc.encode('dqt-auth:' + username));
+  return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function sameString(a, b) {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+// Trả về Response lỗi nếu không được phép, null nếu cho qua
+async function checkAuth(request, env, url, path) {
+  const route = path.replace(/^\/api/, '');
+  if (!PRIVATE_PATHS.includes(route)) return null;
+
+  // EA/bot gửi lệnh vào /api/trades không đăng nhập được: dùng khoá riêng TRADES_KEY (nếu đã đặt)
+  if (route === '/trades' && request.method === 'POST') {
+    if (!env.TRADES_KEY) return null;
+    const key = request.headers.get('X-Trades-Key') || url.searchParams.get('key') || '';
+    if (sameString(key, env.TRADES_KEY)) return null;
+  }
+
+  // Lấy deviceId đúng theo cách các route bên dưới lấy (body trước, rồi tới query)
+  let deviceId = url.searchParams.get('deviceId');
+  if (request.method !== 'GET') {
+    const body = await request.clone().json().catch(() => null);
+    deviceId = (body && body.deviceId) || deviceId;
+  }
+  const token = (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
+  if (typeof deviceId === 'string' && token && sameString(token, await makeToken(env, deviceId))) return null;
+
+  return withCors(Response.json({ ok: false, error: 'Cần đăng nhập lại bằng PIN.' }, { status: 401 }));
+}
+
 // Dọn các tombstone quá hạn (90 ngày) khỏi 1 map { [taskId]: deletedAtMs }.
 // Trả về true nếu có thay đổi (để caller biết còn cần ghi lại KV hay không).
 function pruneDeletedMap(map) {
@@ -329,6 +375,9 @@ export default {
       return withCors(new Response(null, { status: 204 }));
     }
 
+    const denied = await checkAuth(request, env, url, cleanPath);
+    if (denied) return denied;
+
     if ((cleanPath === '/api/vapid-public-key' || cleanPath === '/vapid-public-key') && request.method === 'GET') {
       return withCors(Response.json({ publicKey: env.VAPID_PUBLIC_KEY }));
     }
@@ -357,20 +406,29 @@ export default {
         );
       }
 
+      // Khoá tạm khi nhập sai PIN nhiều lần (chống dò PIN)
+      const failKey = 'login_fail:' + username;
+      const fails = Number(await env.TRACKER_KV.get(failKey)) || 0;
+      if (fails >= LOGIN_MAX_FAILS) {
+        return withCors(Response.json({ ok: false, error: 'Sai PIN quá nhiều lần, thử lại sau 15 phút.' }, { status: 429 }));
+      }
+
       const profiles = await readJSON(env.TRACKER_KV, PROFILES_KEY, {});
       const pinHash = await hashPin(String(pin));
 
       if (!profiles[username]) {
         profiles[username] = pinHash;
         await writeJSON(env.TRACKER_KV, PROFILES_KEY, profiles);
-        return withCors(Response.json({ ok: true, created: true, deviceId: username }));
+        return withCors(Response.json({ ok: true, created: true, deviceId: username, token: await makeToken(env, username) }));
       }
 
       if (profiles[username] !== pinHash) {
+        await env.TRACKER_KV.put(failKey, String(fails + 1), { expirationTtl: LOGIN_LOCK_SECONDS });
         return withCors(Response.json({ ok: false, error: 'Sai PIN cho tên này.' }, { status: 401 }));
       }
 
-      return withCors(Response.json({ ok: true, created: false, deviceId: username }));
+      if (fails) await env.TRACKER_KV.delete(failKey);
+      return withCors(Response.json({ ok: true, created: false, deviceId: username, token: await makeToken(env, username) }));
     }
 
     if (url.pathname === '/api/subscribe' && request.method === 'POST') {

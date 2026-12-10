@@ -69,10 +69,13 @@ const TrendReferenceModule = (function () {
     m5: '5m',
     m15: '15m',
     m30: '30m',
+    h1: '1h',
     h2: '2h',
+    h3: '3h',
     h6: '6h',
     h12: '12h',
     d1: '1d',
+    d3: '3d',
   };
 
   // Cấu hình 3 "chân" của Trend Swing: signalRole đóng nến để test, zoneRole
@@ -81,8 +84,8 @@ const TrendReferenceModule = (function () {
   // (không tồn tại) mà được ghép động từ raw['d1'] - xem getZoneRaw().
   const SWING_LEGS = [
     { key: 'h1', signalRole: 'm15', zoneRole: 'h6' },
-    { key: 'h4', signalRole: 'm30', zoneRole: 'h12' },
-    { key: 'd1', signalRole: 'h2', zoneRole: 'd2' },
+    { key: 'h4', signalRole: 'h1', zoneRole: 'd1' },
+    { key: 'd1', signalRole: 'h3', zoneRole: 'd3' },
   ];
 
   // Trend Scalp: 1 chân duy nhất, có bộ nhớ trạng thái (không sideway).

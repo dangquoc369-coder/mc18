@@ -24,6 +24,7 @@ const DrawingModule = (function () {
   const SAVE_DEBOUNCE_MS = 500;
   const HANDLE_RADIUS = 5;
   const instances = new Set();
+  let lastActiveCanvas = null;
 
   const SINGLE_ANCHOR_TOOLS = ['hline', 'vline', 'hray'];
   const TWO_ANCHOR_TOOLS = ['trendline', 'ray', 'extendedline', 'rectangle', 'circle', 'arrow', 'fib', 'long', 'short', 'measure'];
@@ -305,14 +306,15 @@ let snapW = 1;
 const crispW = (w) => Math.max(1, Math.round((w || 1) * curDpr)) / curDpr;
 
 // Nét lẻ pixel thật -> đặt vào giữa pixel; chẵn -> đặt trên ranh giới pixel
-function snapAt(v, wCss) {
-  const k = curDpr;
+function snapAt(v, wCss, k = curDpr) {
   const odd = Math.max(1, Math.round((wCss || 1) * k)) % 2 === 1;
   return odd ? (Math.floor(v * k) + 0.5) / k : Math.round(v * k) / k;
 }
-function snap(v) {
+// Tỉ lệ THẬT theo chiều dọc (có thể lệch nhẹ so với chiều ngang khi màn hình 125%, zoom...)
+let curDprY = curDpr;
+function snap(v, k) {
   if (!snapOn || v === null || v === undefined) return v;
-  return snapAt(v, snapW);
+  return snapAt(v, snapW, k);
 }
 
 // Chữ: làm tròn về pixel thật (không cộng 0.5) để không bị nhoè
@@ -512,6 +514,26 @@ function afterTouchDraw() {
     window.addEventListener('keydown', (e) => {
       const t = e.target;
       if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
+      if (document.querySelector('.dtv-modal-backdrop')) return;
+      // Delete/Backspace: xoá hình đang chọn (chỉ ở pane thao tác gần nhất)
+      if ((e.key === 'Delete' || e.key === 'Backspace') && lastActiveCanvas === canvas && currentTool === 'cursor') {
+        const d = drawings[selectedDrawingIndex];
+        if (d && !d.locked && !isDraggingShape && !isDraggingHandle) {
+          e.preventDefault();
+          drawings.splice(selectedDrawingIndex, 1);
+          selectedDrawingIndex = null;
+          hoveredDrawingIndex = null;
+          hideToolbar();
+          redraw();
+          commitHistory();
+        }
+        return;
+      }
+      if (e.key === 'Escape' && currentTool !== 'cursor' && currentTool !== 'path') {
+        setTool('cursor');
+        if (typeof onToolChanged === 'function') onToolChanged();
+        return;
+      }
       if (currentTool === 'path' && pathPts.length) {
         if (e.key === 'Enter') { e.preventDefault(); finishPath(); }
         else if (e.key === 'Escape') {
@@ -530,6 +552,9 @@ function afterTouchDraw() {
     let draggedDrawingIndex = null;
     let draggedDrawingOriginal = null;
     let dragStartPixel = null;
+    let awaitingSecondClick = false; // chế độ vẽ 2 lần bấm
+    let downPixel = null;
+    let dragPointer = null;   // vị trí chuột/ngón tay trên canvas khi kéo hình
 
     let hoveredDrawingIndex = null;
     let selectedDrawingIndex = null;
@@ -541,7 +566,7 @@ function afterTouchDraw() {
     let lastSavedStr = '[]';
 
     // ===================== HOÀN TÁC / LÀM LẠI =====================
-    const UNDO_LIMIT = 5;
+    const UNDO_LIMIT = 100;
     let undoStack = [];      // các bản chụp cũ (cũ nhất ở đầu)
     let redoStack = [];
     let lastCommitted = '[]'; // bản chụp của trạng thái hiện tại
@@ -572,6 +597,30 @@ function stampChanges(prevStr) {
   if (changed) LocalStore.write(key, del);
 }
  
+    function notifyPeers() {
+      instances.forEach((i) => { if (i !== self && i.getSymbol() === currentSymbol) i.pull(); });
+    }
+
+    // Ô khác cùng mã vừa sửa -> lấy bản mới, bỏ lịch sử hoàn tác cũ (tránh hoàn tác đè mất hình)
+    function pullFromStore() {
+      if (!currentSymbol || !hasLocalStore() || isDraggingShape || isDraggingHandle) return;
+      const saved = LocalStore.read(drawingsKey(currentSymbol), []);
+      if (!Array.isArray(saved)) return;
+      const str = JSON.stringify(saved);
+      if (str === JSON.stringify(drawings)) return;
+      const selectedId = drawings[selectedDrawingIndex] && drawings[selectedDrawingIndex].id;
+      drawings = saved;
+      lastSavedStr = lastCommitted = str;
+      undoStack = [];
+      redoStack = [];
+      hideUndoToast();
+      hoveredDrawingIndex = null;
+      const i = selectedId ? drawings.findIndex((d) => d.id === selectedId) : -1;
+      selectedDrawingIndex = i >= 0 ? i : null;
+      hideToolbar();
+      redraw();
+    }
+
     /** Chốt trạng thái hiện tại thành 1 bước (không làm gì nếu chưa có thay đổi). */
     function commitHistory() {
       stampChanges(lastCommitted);          // <-- THÊM
@@ -581,6 +630,8 @@ function stampChanges(prevStr) {
       if (undoStack.length > UNDO_LIMIT) undoStack.shift();
       redoStack = [];
       lastCommitted = cur;
+      flushSave();          // ghi ngay để các ô cùng mã đọc được
+      notifyPeers();
       showUndoToast();
       window.dispatchEvent(new CustomEvent('drawing:changed'));   // <-- THÊM
       return true;
@@ -593,6 +644,8 @@ function stampChanges(prevStr) {
   lastCommitted = JSON.stringify(drawings);
   resetInteractionState();
   toolStartCount = drawings.length;
+  flushSave();
+  notifyPeers();
   redraw();
 }
  
@@ -716,13 +769,13 @@ function stampChanges(prevStr) {
     function resizeCanvas() {
       const { width, height } = plotSize();
       const dpr = window.devicePixelRatio || 1;
-      curDpr = dpr;
+      curDpr = curDprY = dpr;
       lastPlotW = width;
       lastPlotH = height;
-      canvas.style.width = width + 'px';
-      canvas.style.height = height + 'px';
       canvas.width = Math.max(1, Math.round(width * dpr));
       canvas.height = Math.max(1, Math.round(height * dpr));
+      canvas.style.width = canvas.width / dpr + 'px';
+      canvas.style.height = canvas.height / dpr + 'px';
       canvasCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
       redraw();
     }
@@ -801,7 +854,7 @@ function pointToX(p) {
   }
   if (t === undefined || t === null) return null;
   const l = timeToLogical(t);
-  return l === null ? null : snap(chart.timeScale().logicalToCoordinate(l));
+  return l === null ? null : snap(chart.timeScale().logicalToCoordinate(l), curDpr);
 }
 
 function xToPointInfo(x) {
@@ -810,7 +863,7 @@ function xToPointInfo(x) {
 }
 
     function priceToY(price) {
-  return snap(pane.series.priceToCoordinate(price));
+  return snap(pane.series.priceToCoordinate(price), curDprY);
 }
 
 
@@ -874,7 +927,7 @@ function xToPointInfo(x) {
       flushSave();
       lastSavedStr = JSON.stringify(drawings);
       // Lịch sử hoàn tác thuộc về từng symbol: chỉ xoá khi symbol THỰC SỰ đổi
-      if (symbolChanged) {
+      if (symbolChanged || lastSavedStr !== lastCommitted) {
         undoStack = [];
         redoStack = [];
         hideUndoToast();
@@ -902,7 +955,7 @@ function xToPointInfo(x) {
       const rect = canvas.getBoundingClientRect();
       let x = e.clientX - rect.left;
       let y = e.clientY - rect.top;
-      if (e.pointerType === 'touch' && currentTool !== 'cursor') {
+      if (e.pointerType === 'touch' && currentTool !== 'cursor' && currentTool !== 'eraser') {
         y = Math.max(0, y - TOUCH_CROSSHAIR_OFFSET);
       }
       return { x: Math.max(0, Math.min(rect.width, x)), y: Math.max(0, Math.min(rect.height, y)) };
@@ -923,6 +976,7 @@ function xToPointInfo(x) {
         if (allDrawingsHidden && tool !== 'eraser') allDrawingsHidden = false;
       }
       dragStart = null;
+      awaitingSecondClick = false;
       previewDrawing = null;
       pendingThirdPoint = null;
       pendingTouchPlacement = null;
@@ -1050,7 +1104,9 @@ function xToPointInfo(x) {
     }
  
     function extendPointBeyond(x1, y1, x2, y2, factor) {
-      return { x: x1 + (x2 - x1) * factor, y: y1 + (y2 - y1) * factor };
+      const len = Math.hypot(x2 - x1, y2 - y1);
+      const f = len > 0 ? Math.max(factor, 20000 / len) : factor; // luôn dài quá mép màn hình
+      return { x: x1 + (x2 - x1) * f, y: y1 + (y2 - y1) * f };
     }
 
     function drawArrowHead(toX, toY, fromX, fromY, color) {
@@ -1085,7 +1141,7 @@ function xToPointInfo(x) {
       withPane(full ? 'main' : keyOfDrawing(d), () => {
         if (full) pane = { ...pane, top: 0, height: getPlot().height };
         ctx.save();
-        ctx.translate(0, pane.top);
+        ctx.translate(0, Math.round(pane.top * curDpr) / curDpr);
         ctx.beginPath();
         ctx.rect(0, 0, getPlot().width, pane.height);
         ctx.clip();
@@ -1544,49 +1600,6 @@ ctx.lineWidth = crispW(baseWidth);
     g.trendPts.forEach((p) => drawHandle(p.x, p.y));
   }
 
-        if (isPreview) ctx.globalAlpha *= 0.8;
-        const diff = d.p2.price - d.p1.price;
-        const colorOf = (l) => { const f = DEFAULT_FIB_LEVELS.find((z) => z.level === l); return f ? f.color : '#787b86'; };
-        const xl = Math.min(x1, x2, x3);
-        const xr = Math.max(Math.max(x1, x2, x3), xl + 90);
-        const rows = FIBEXT_LEVELS
-          .map((l) => ({ lvl: l, price: d.p3.price + l * diff, color: colorOf(l) }))
-          .map((r) => ({ ...r, y: priceToY(r.price) }))
-          .filter((r) => isNum(r.y));
-
-        ctx.shadowBlur = 0;
-        // Nền giữa các mức
-        for (let i = 0; i < rows.length - 1; i++) {
-          ctx.fillStyle = toRGBA(rows[i + 1].color, 0.1);
-          ctx.fillRect(xl, Math.min(rows[i].y, rows[i + 1].y), xr - xl, Math.abs(rows[i + 1].y - rows[i].y));
-        }
-        // Đường dẫn p1 -> p2 -> p3
-        ctx.setLineDash([4, 4]);
-        ctx.strokeStyle = 'rgba(124,132,150,0.9)';
-        ctx.lineWidth = crispW(1);
-        ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.lineTo(x3, y3); ctx.stroke();
-        // Các mức
-        ctx.setLineDash(d.dashed ? [6, 4] : []);
-        ctx.lineWidth = crispW(baseWidth);
-        rows.forEach((r) => {
-          ctx.strokeStyle = r.color;
-          ctx.beginPath(); ctx.moveTo(xl, r.y); ctx.lineTo(xr, r.y); ctx.stroke();
-        });
-        ctx.setLineDash([]);
-        // Nhãn "mức (giá)" bên trái
-        ctx.font = '11px sans-serif';
-        ctx.textBaseline = 'alphabetic';
-        rows.forEach((r) => {
-          const label = `${r.lvl} (${formatPrice(r.price)})`;
-          const w = ctx.measureText(label).width;
-          let lx = xl - 6, align = 'right';
-          if (lx - w < 0) { lx = xl + 4; align = 'left'; }
-          ctx.textAlign = align;
-          ctx.fillStyle = r.color;
-          fillTextC(label, lx, r.y - 3);
-        });
-        ctx.textAlign = 'start';
-        if (showHandles) { drawHandle(x1, y1); drawHandle(x2, y2); drawHandle(x3, y3); }
 
       } else if (d.type === 'long' || d.type === 'short') {
         const x1 = pointToX(d.p1), y1 = priceToY(d.p1.price);
@@ -1807,21 +1820,63 @@ ctx.lineWidth = crispW(baseWidth);
     function hideTimeTag() { if (timeTagEl) timeTagEl.style.display = 'none'; }
     function hideCrosshairTags() { hidePriceTag(); hideTimeTag(); }
 
+        // Vị trí crosshair + nhãn time/giá khi đang kéo hình đã vẽ
+    function dragCrosshair() {
+      const d = drawings[draggedDrawingIndex];
+      if (!d || !dragPointer) return null;
+      const under = d.type === 'vline' ? paneUnder(dragPointer.y) : null;
+      const key = d.type === 'vline' ? (under ? under.key : 'main') : keyOfDrawing(d);
+
+      return withPane(key, () => {
+        let time = null;     // null = lấy theo vị trí ngón tay
+        let price = null;
+        const take = (p) => { if (p) { time = p.time; price = p.price; } };
+        const h = isDraggingHandle ? draggedHandleName : null;
+
+        if (d.type === 'vline') time = d.time;
+        else if (d.type === 'hline') price = d.price;
+        else if (d.type === 'hray' || d.type === 'text') take(d.p);
+        else if (h && /^p[123]$/.test(h)) take(d[h]);
+        else if (h && /^v\d+$/.test(h)) take(d.pts[+h.slice(1)]);
+        else if (h && h.startsWith('rect:')) {
+          const s = rectSides(draggedDrawingOriginal);
+          const side = h.slice(5);
+          if (side.includes('L')) time = d[s.L].time;
+          if (side.includes('R')) time = d[s.R].time;
+          if (side.includes('T')) price = d[s.T].price;
+          if (side.includes('B')) price = d[s.B].price;
+        }
+        else if (h === 'ls:stop') price = d.p2.price;
+        else if (h === 'ls:target') price = longShortTarget(d).target;
+        else if (h === 'ls:right') time = d.p2.time;
+
+        const x = isNum(time) ? pointToX({ time }) : dragPointer.x;
+        const y = isNum(price) ? priceToY(price) : clampY(dragPointer.y - pane.top);
+        if (!isNum(x) || !isNum(y)) return null;
+        if (!isNum(price)) price = yToPrice(y);
+        return { x, y: y + pane.top, price, time, key, snapped: false };
+      });
+    }
+
     function drawCrosshair() {
-      if (!hoverPoint || currentTool === 'cursor') { hideCrosshairTags(); return; }
+      const dragging = currentTool === 'cursor' && (isDraggingShape || isDraggingHandle);
+      const cross = dragging ? dragCrosshair() : (currentTool !== 'cursor' ? hoverPoint : null);
+      if (!cross) { hideCrosshairTags(); return; }
       const { width, height } = getPlot();
-      const { price } = hoverPoint;
-      const tInfo = xToPointInfo(hoverPoint.x);
-const tX = isNum(tInfo.time) ? pointToX({ time: tInfo.time }) : null;
-const x = snapAt(isNum(tX) ? tX : hoverPoint.x, 1); // vạch dọc dính giữa nến như TradingView
-      const y = snapAt(hoverPoint.y, 1);
+      const { price } = cross;
+      const tInfo = {
+        time: isNum(cross.time) ? logicalToTime(timeToLogical(cross.time)) : xToPointInfo(cross.x).time,
+      };
+      const tX = isNum(tInfo.time) ? pointToX({ time: tInfo.time }) : null;
+      const x = snapAt(isNum(tX) ? tX : cross.x, 1); // vạch dọc dính giữa nến
+      const y = snapAt(cross.y, 1);
 
       ctx.save();
       ctx.strokeStyle = 'rgba(120, 123, 134, 0.65)';
       ctx.lineWidth = crispW(1);
       ctx.setLineDash([3, 3]);
       
-            if (hoverPoint.snapped) {
+        if (cross.snapped) {
         ctx.beginPath();
         ctx.arc(x, y, 5, 0, 2 * Math.PI);
         ctx.fillStyle = 'rgba(41, 98, 255, 0.25)';
@@ -1881,7 +1936,7 @@ const x = snapAt(isNum(tX) ? tX : hoverPoint.x, 1); // vạch dọc dính giữa
       }
       
       if (price !== null && price !== undefined && !Number.isNaN(price)) {
-        showPriceTag(withPane(hoverPoint.key, () => formatPrice(price)) || '', y, height);
+        showPriceTag(withPane(cross.key, () => formatPrice(price)) || '', y, height);
       } else {
         hidePriceTag();
       }
@@ -2110,6 +2165,39 @@ const x = snapAt(isNum(tX) ? tX : hoverPoint.x, 1); // vạch dọc dính giữa
       return { time: xToPointInfo(xO + dx).time, price: yToPrice(yO + dy) };
     }
 
+    // Dời thời gian theo SỐ NẾN nhưng giữ phần lẻ bên trong nến (vẽ ở 5m, kéo ở 1h không mất giờ)
+    function shiftTime(t, dx) {
+      const l = timeToLogical(t);
+      const x = pointToX({ time: t });
+      if (l === null || !isNum(x)) return t;
+      const to = chart.timeScale().coordinateToLogical(x + dx);
+      if (to === null) return t;
+      const bars = Math.round(to) - l;
+      return bars ? logicalToTime(l + bars) + (t - logicalToTime(l)) : t;
+    }
+
+    // Long: SL phải dưới giá vào; Short: SL phải trên. Vẽ ngược thì tự lật lại
+    function fixPosition(d) {
+      if (d.type !== 'long' && d.type !== 'short') return d;
+      const wrong = d.type === 'long' ? d.p2.price > d.p1.price : d.p2.price < d.p1.price;
+      if (wrong) d.p2 = { ...d.p2, price: 2 * d.p1.price - d.p2.price };
+      return d;
+    }
+
+    // Giữ Shift: khoá đường thẳng theo góc 0° / 45° / 90°
+    const LINE_TOOLS = ['trendline', 'ray', 'extendedline', 'arrow'];
+    function lockAngle(from, pt, e) {
+      if (!e.shiftKey || !from) return pt;
+      const x0 = pointToX(from), y0 = priceToY(from.price);
+      const x = pointToX(pt), y = priceToY(pt.price);
+      if (![x0, y0, x, y].every(isNum)) return pt;
+      const a = Math.round(Math.atan2(y - y0, x - x0) / (Math.PI / 4)) * (Math.PI / 4);
+      const len = Math.hypot(x - x0, y - y0);
+      if (Math.abs(Math.sin(a)) < 0.1) return { time: pt.time, price: from.price };
+      if (Math.abs(Math.cos(a)) < 0.1) return { time: from.time, price: pt.price };
+      return { time: xToPointInfo(x0 + len * Math.cos(a)).time, price: yToPrice(y0 + len * Math.sin(a)) };
+    }
+
     // --- Hình chữ nhật: 4 góc + 4 cạnh ---
     function rectHandlePoints(x1, y1, x2, y2) {
       const L = Math.min(x1, x2), R = Math.max(x1, x2);
@@ -2310,9 +2398,13 @@ const x = snapAt(isNum(tX) ? tX : hoverPoint.x, 1); // vạch dọc dính giữa
   }
 
 } else if (d.type === 'triangle' || d.type === 'channel') {
-        } else if (d.type === 'triangle' || d.type === 'channel') {
           const pts = [d.p1, d.p2, d.p3].map((p) => ({ x: pointToX(p), y: priceToY(p.price) }));
           if (pts.every((p) => p.x !== null && p.y !== null)) {
+            if (d.type === 'channel') { // thêm 2 góc của đường song song
+              const [a, b, c] = pts;
+              const off = c.y - (b.x === a.x ? a.y : a.y + ((c.x - a.x) / (b.x - a.x)) * (b.y - a.y));
+              pts.push({ x: a.x, y: a.y + off }, { x: b.x, y: b.y + off });
+            }
             if (boundsHit(x, y, pts.map((p) => p.x), pts.map((p) => p.y), 8)) return { index: i };
           }
 
@@ -2385,6 +2477,8 @@ const x = snapAt(isNum(tX) ? tX : hoverPoint.x, 1); // vạch dọc dính giữa
       if (!src) return;
       const c = clone(src);
       delete c.locked;
+      delete c.id;         // bản sao phải có id riêng, nếu không đồng bộ sẽ coi là 1 hình
+      delete c.updatedAt;
       const shift = (p) => {
         const x = pointToX(p), y = priceToY(p.price);
         if (x === null || y === null || x === undefined || y === undefined) return p;
@@ -2724,7 +2818,7 @@ const x = snapAt(isNum(tX) ? tX : hoverPoint.x, 1); // vạch dọc dính giữa
         <div class="dtv-modal-row">
           <span>Levels line</span>
           <div class="dtv-ctrls">
-            ${selectHTML('fLevelsWidth', [[0.5, '0.5px'], [1, '1px'], [1.5, '1.5px'], [2, '2px'], [3, '3px']], cfg.levelsWidth)}
+            ${selectHTML('fLevelsWidth', [0.5, 1, 1.5, 2, 2.5, 3, 4].map((n) => [n, n + 'px']), cfg.levelsWidth)}
             ${selectHTML('fLevelsStyle', LINE_STYLES, cfg.levelsStyle)}
           </div>
         </div>
@@ -2810,7 +2904,7 @@ const x = snapAt(isNum(tX) ? tX : hoverPoint.x, 1); // vạch dọc dính giữa
         html += `
         <div class="dtv-modal-row">
           <span>Độ dày</span>
-          <div class="dtv-ctrls">${selectHTML('gWidth', [[0.5, '0.5px'], [1, '1px'], [1.5, '1.5px'], [2.5, '2.5px'], [4, '4px']], d.width || 1.5)}</div>
+          <div class="dtv-ctrls">${selectHTML('gWidth', [0.5, 1, 1.5, 2, 2.5, 3, 4].map((n) => [n, n + 'px']), d.width || 1.5)}</div>
         </div>`;
       }
 
@@ -2981,7 +3075,7 @@ const x = snapAt(isNum(tX) ? tX : hoverPoint.x, 1); // vạch dọc dính giữa
           tabs.forEach((t) => t.classList.remove('active'));
           tab.classList.add('active');
           qa('.tab-pane').forEach((p) => { p.style.display = 'none'; });
-          q(`#pane-${tab.dataset.tab}`).style.display = 'block';
+          q(`#pane-${tab.dataset.tab}`).style.display = '';
         });
       });
 
@@ -3134,6 +3228,8 @@ const x = snapAt(isNum(tX) ? tX : hoverPoint.x, 1); // vạch dọc dính giữa
           else d.tfs = picked;
         }
 
+        fixPosition(d);
+
         // Nhớ style này cho các hình mới cùng loại
         rememberStyle(d);
         closeModal();
@@ -3271,7 +3367,7 @@ function computeFibCfg(d) {
         const extra = {};
         if (tool === 'long' || tool === 'short') extra.rr = 2;
         if (tool === 'fib') Object.assign(extra, clone({ ...FIB_DEFAULTS, levels: DEFAULT_FIB_LEVELS }));
-        drawings.push(newDrawing(tool, { p1, p2: pt }, { dashed: false, ...extra }));
+        drawings.push(fixPosition(newDrawing(tool, { p1, p2: pt }, { dashed: false, ...extra })));
         previewDrawing = null;
         redraw();
         returnToCursorAfterDraw();
@@ -3316,6 +3412,8 @@ function computeFibCfg(d) {
     }
     // ===================== SỰ KIỆN CON TRỎ =====================
     function onPointerDown(e) {
+      if (e.isPrimary === false || e.button > 0) return;  // bỏ chuột phải/giữa và ngón thứ 2
+      lastActiveCanvas = canvas;
       wasTouch = e.pointerType === 'touch';
       if (isTouchDrawing(e)) { touchDown(e); return; }      // <-- THÊM
       if (pendingThirdPoint) {
@@ -3333,6 +3431,7 @@ function computeFibCfg(d) {
       const pt = pointFromEvent(e, currentTool !== 'cursor' && currentTool !== 'eraser');
 
       if (currentTool === 'cursor') {
+        dragPointer = getScreenXY(e);          // <-- THÊM
         const handleName = findHandleAt(pt);
           if (handleName) {
           const hi = handleHitIndex;
@@ -3348,6 +3447,7 @@ function computeFibCfg(d) {
           canvas.setPointerCapture(e.pointerId);
           e.stopPropagation();
           e.preventDefault();
+          redraw();                            // <-- THÊM
           return;
         }
 
@@ -3425,28 +3525,41 @@ function computeFibCfg(d) {
         return;
       }
 
+      canvas.setPointerCapture(e.pointerId);
+      if (awaitingSecondClick && dragStart) return;   // giữ điểm đầu, chờ nhả để chốt điểm cuối
+      awaitingSecondClick = false;
+      downPixel = { x: e.clientX, y: e.clientY };
       anchorKey = pane.key;
       dragStart = pt;
-      canvas.setPointerCapture(e.pointerId);
     }
 
     let moveRafPending = false;
+    let moveRafId = 0;
     let latestMoveEvent = null;
 
     function onPointerMove(e) {
       latestMoveEvent = e;
       if (moveRafPending) return;
       moveRafPending = true;
-      requestAnimationFrame(() => {
+      moveRafId = requestAnimationFrame(() => {
         moveRafPending = false;
         handlePointerMove(latestMoveEvent);
       });
+    }
+
+    // Xử lý nốt cú di chuyển đang chờ trước khi nhấc tay
+    function flushMove() {
+      if (!moveRafPending) return;
+      cancelAnimationFrame(moveRafId);
+      moveRafPending = false;
+      handlePointerMove(latestMoveEvent);
     }
 
     function handlePointerMove(e) {
       if (isTouchDrawing(e)) { touchMove(e); return; }      // <-- THÊM
       const wantMagnet = (currentTool !== 'cursor' && currentTool !== 'eraser') || isDraggingHandle;
       const { x, y } = getScreenXY(e);
+      dragPointer = { x, y };                  // <-- THÊM
       const pt = pointFromEvent(e, wantMagnet);   // chọn pane trước
       const r = resolveMagnet(x, clampY(y - pane.top), wantMagnet ? effectiveMagnet(e) : 'off');
       hoverPoint = { x: r.x, y: r.y + pane.top, price: r.price, snapped: r.snapped, key: pane.key };
@@ -3489,8 +3602,12 @@ function computeFibCfg(d) {
           if (d) {
             if (draggedHandleName.startsWith('rect:')) applyRectHandle(d, draggedDrawingOriginal, draggedHandleName, pt);
             else if (draggedHandleName.startsWith('ls:')) applyPositionHandle(d, draggedDrawingOriginal, draggedHandleName, pt, e);
-            else if (draggedHandleName === 'p1') d.p1 = pt;
-            else if (draggedHandleName === 'p2') d.p2 = pt;
+            else if (draggedHandleName === 'p1' && (d.type === 'long' || d.type === 'short')) {
+              const ok = d.type === 'long' ? pt.price > d.p2.price : pt.price < d.p2.price;
+              if (ok) d.p1 = pt;   // giá vào không được vượt qua SL
+            }
+            else if (draggedHandleName === 'p1') d.p1 = LINE_TOOLS.includes(d.type) ? lockAngle(d.p2, pt, e) : pt;
+            else if (draggedHandleName === 'p2') d.p2 = LINE_TOOLS.includes(d.type) ? lockAngle(d.p1, pt, e) : pt;
             else if (draggedHandleName === 'p3') d.p3 = pt;
             else if (draggedHandleName === 'p') d.p = pt;
             else if (/^v\d+$/.test(draggedHandleName)) d.pts[+draggedHandleName.slice(1)] = { time: pt.time, price: pt.price };
@@ -3514,8 +3631,7 @@ function computeFibCfg(d) {
               const xO = pointToX(pOrig);
               const yO = priceToY(pOrig.price);
               if (xO === null || yO === null) return pOrig;
-              const info = xToPointInfo(xO + dx);
-              return { logicalIndex: info.logicalIndex, time: info.time, price: yToPrice(yO + dy) };
+              return { time: shiftTime(pOrig.time, dx), price: yToPrice(yO + dy) };
             };
 
             if (d.type === 'hline') {
@@ -3524,8 +3640,7 @@ function computeFibCfg(d) {
             } else if (d.type === 'vline') {
               const xOrig = pointToX(orig);
               if (xOrig !== null) {
-                const info = xToPointInfo(xOrig + dx);
-                d.time = info.time; d.logicalIndex = info.logicalIndex;
+                d.time = shiftTime(orig.time, dx);
               }
             } else if (d.type === 'hray' || d.type === 'text') {
               d.p = shiftPoint(orig.p);
@@ -3566,12 +3681,13 @@ function computeFibCfg(d) {
       if (dragStart && currentTool !== 'alert' && currentTool !== 'text' && currentTool !== 'eraser' &&
           !SINGLE_ANCHOR_TOOLS.includes(currentTool)) {
         // Preview dùng luôn style đã nhớ của công cụ
-        previewDrawing = newDrawing(currentTool, { p1: dragStart, p2: pt, ...(THREE_ANCHOR_TOOLS.includes(currentTool) ? { p3: pt } : {}) });
+        previewDrawing = newDrawing(currentTool, { p1: dragStart, p2: LINE_TOOLS.includes(currentTool) ? lockAngle(dragStart, pt, e) : pt, ...(THREE_ANCHOR_TOOLS.includes(currentTool) ? { p3: pt } : {}) });
       }
       redraw();
     }
 
     function onPointerUp(e) {
+      flushMove();
       if (isTouchDrawing(e)) { touchUp(e); return; }        // <-- THÊM
       if (e.pointerType === 'touch') {
         hoverPoint = null;
@@ -3630,6 +3746,13 @@ function computeFibCfg(d) {
         return;
       }
 
+      // Bấm mà không kéo = mới đặt điểm đầu
+      if (!awaitingSecondClick && downPixel && Math.hypot(e.clientX - downPixel.x, e.clientY - downPixel.y) < 5) {
+        awaitingSecondClick = true;
+        return;
+      }
+      awaitingSecondClick = false;
+
       const pt = pointFromEvent(e, true);
       let shapeCreated = false;
 
@@ -3646,7 +3769,8 @@ function computeFibCfg(d) {
         if (currentTool === 'long' || currentTool === 'short') extra.rr = 2;
         // Fib: "đóng băng" cấu hình đầy đủ vào hình vừa vẽ (style đã nhớ sẽ ghi đè lên mặc định)
         if (currentTool === 'fib') Object.assign(extra, clone({ ...FIB_DEFAULTS, levels: DEFAULT_FIB_LEVELS }));
-        drawings.push(newDrawing(currentTool, { p1: dragStart, p2: pt }, { dashed: false, ...extra }));
+        const p2 = LINE_TOOLS.includes(currentTool) ? lockAngle(dragStart, pt, e) : pt;
+        drawings.push(fixPosition(newDrawing(currentTool, { p1: dragStart, p2 }, { dashed: false, ...extra })));
         shapeCreated = true;
       } else if (THREE_ANCHOR_TOOLS.includes(currentTool)) {
         pendingThirdPoint = newDrawing(currentTool, { p1: dragStart, p2: pt }, { dashed: false });
@@ -3789,6 +3913,7 @@ function computeFibCfg(d) {
 
     // Chọn hình ngay khi bấm (chuột). Chạy ở pha capture nên chặn được chart kéo/cuộn khi bấm trúng hình.
     container.addEventListener('pointerdown', (e) => {
+      lastActiveCanvas = canvas;
       if (currentTool !== 'cursor' || e.target === canvas) return;
       if (e.target.closest && e.target.closest('.dtv-tb, input, select, button, textarea')) return;
       if (e.button !== undefined && e.button !== 0) return;
@@ -3859,11 +3984,15 @@ function computeFibCfg(d) {
             if (allDrawingsHidden) return;
             const info = listPanes().find((p) => p.series === series);
             if (!info) return;
-            target.useMediaCoordinateSpace((scope) => {
+            target.useBitmapCoordinateSpace((scope) => {
               const prevDpr = curDpr;
+              const prevDprY = curDprY;
               const prevPane = pane;
-              curDpr = scope.horizontalPixelRatio || prevDpr;
+              curDpr = scope.horizontalPixelRatio;
+              curDprY = scope.verticalPixelRatio;
               ctx = scope.context;
+              ctx.save();
+              ctx.scale(curDpr, curDprY);
               inPrimitive = true;
               primSize = scope.mediaSize;
               pane = { key: info.key, series, top: 0, height: scope.mediaSize.height };
@@ -3873,9 +4002,11 @@ function computeFibCfg(d) {
                 });
                 if (measureShape && keyOfDrawing(measureShape) === pane.key) drawShape(measureShape, false);
               } finally {
+                ctx.restore();
                 ctx = canvasCtx;
                 inPrimitive = false;
                 curDpr = prevDpr;
+                curDprY = prevDprY;
                 pane = prevPane;
               }
             });
@@ -3940,7 +4071,9 @@ function computeFibCfg(d) {
       return allDrawingsHidden;
     }
 
-        instances.add({
+    const self = {
+      getSymbol: () => currentSymbol,
+      pull: pullFromStore,
       reload: function r() {
         // Đang vẽ/kéo hình thì chờ, không huỷ thao tác của người dùng
         if (currentTool !== 'cursor' || isDraggingShape || isDraggingHandle || dragStart ||
@@ -3950,7 +4083,8 @@ function computeFibCfg(d) {
         }
         loadForSymbol(currentSymbol);
       },
-    });
+    };
+    instances.add(self);
     return {
   setTool,
   clearAll,
@@ -3980,6 +4114,7 @@ function computeFibCfg(d) {
       take(d.p1);
       take(d.p2);
       take(d.p3);
+      (d.pts || []).forEach(take);
     });
 
     return m;
