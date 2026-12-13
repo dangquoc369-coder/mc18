@@ -3,7 +3,7 @@
  * Nhận định AI (Gemini, gói free) theo HỆ THỐNG FOLLOW XU HƯỚNG ĐA KHUNG, chạy ngay trong trình duyệt.
  *
  *  - Chỉ phân tích XAUUSD (OANDA) và BTCUSDT (Binance spot).
- *  - CODE (ai-indicators.js) tính cấu trúc hệ thống, Fibonacci theo cấu trúc (3 nến + xuyên EMA21 + biên độ đủ lớn),
+ *  - CODE (ai-indicators.js) tính cấu trúc hệ thống, Fibonacci theo cấu trúc (3 nến + đóng cửa xuyên EMA21 (râu không tính) + biên độ đủ lớn),
  *    và đọc cấu trúc thông thường từ StructureModule (HH/HL/LH/LL, BOS/CHoCH, dải hỗ trợ/kháng cự).
  *  - AI đọc nến từ MN -> M5 (gồm cả 2W/3W), diễn giải mạch lạc thành 1 bản "Hàng ngày" thống nhất,
  *    chỉ được ĐỒNG Ý hoặc BẢO CHỜ từng setup (không tạo lệnh mới, không sửa giá, không đưa khối lượng/đòn bẩy).
@@ -40,7 +40,7 @@ const AiAnalystModule = (function () {
 
 TRIẾT LÝ: Follow xu hướng khung lớn, vào ở nhịp điều chỉnh, xác nhận bằng cấu trúc khung nhỏ.
 Thứ tự ưu tiên, KHÔNG được đảo: 1) Cấu trúc giá 2) Hành động giá đa khung 3) Vùng trọng yếu/hỗ trợ/kháng cự 4) Momentum 5) RSI + WMA45 6) Trendline (chỉ khi cần).
-FIBONACCI THOÁI LUI đo theo cấu trúc hệ thống (3 nến mỗi bên + xuyên EMA21 + biên độ đủ lớn) để tìm vùng hồi hội tụ (nhóm ưu tiên 3), nhất là 0.5-0.618; mạnh hơn khi trùng đỉnh/đáy, base, trọng yếu. Không phải tín hiệu độc lập. RSI cắt WMA45 cũng không phải tín hiệu độc lập.
+FIBONACCI THOÁI LUI đo theo cấu trúc hệ thống (3 nến mỗi bên + đóng cửa xuyên EMA21 (râu không tính) + biên độ đủ lớn) để tìm vùng hồi hội tụ (nhóm ưu tiên 3), nhất là 0.5-0.618; mạnh hơn khi trùng đỉnh/đáy, base, trọng yếu. Không phải tín hiệu độc lập. RSI cắt WMA45 cũng không phải tín hiệu độc lập.
 
 SÓNG TĂNG = cấu trúc tăng VÀ RSI > WMA45 (chiều giảm đối xứng). Giá tăng mà chưa đủ hai điều kiện thì chưa gọi là sóng tăng.
 SÓNG ĐIỀU CHỈNH = RSI cắt xuống 2 đường trung bình nhưng chưa phá vùng trọng yếu (RSI 40; chiều giảm là 60). Xu hướng lớn còn nguyên. RSI giảm không có nghĩa là đảo chiều:
@@ -49,7 +49,7 @@ SÓNG ĐIỀU CHỈNH = RSI cắt xuống 2 đường trung bình nhưng chưa p
  Nhịp điều chỉnh càng nhỏ: lực càng mạnh nhưng kém bền. Càng sâu (dưới 60%): lực yếu hơn nhưng bền hơn.
 VÀO SÓNG TĂNG (khác SÓNG TĂNG) = RSI vừa đóng nến trên WMA45 sau quá trình giảm: chỉ là tín hiệu sớm.
 
-CẤU TRÚC HỆ THỐNG: đỉnh/đáy cần 3 nến mỗi bên + giá xuyên EMA21 + biên độ đủ lớn. Phá đỉnh phải bằng thân nến đóng cửa, râu chọc qua không tính. Cấu trúc đầu tiên: sóng hồi không quá 61.8% sóng 1. Nến nhấp nhô trong một vùng không phải cấu trúc.
+CẤU TRÚC HỆ THỐNG: đỉnh/đáy cần 3 nến mỗi bên + giá đóng cửa xuyên EMA21 (râu không tính) + biên độ đủ lớn. Phá đỉnh phải bằng thân nến đóng cửa, râu chọc qua không tính. Cấu trúc đầu tiên: sóng hồi không quá 61.8% sóng 1. Nến nhấp nhô trong một vùng không phải cấu trúc.
 CẤU TRÚC THÔNG THƯỜNG (chỉ báo Cấu Trúc trên app): pivot 5 nến (HH/HL/LH/LL), phá vỡ BOS/CHoCH và dải hỗ trợ/kháng cự động. Dùng để đối chiếu thêm bức tranh cấu trúc trên biểu đồ.
 GIÁ CHẠY QUÁ NHANH: đo cả sóng vừa rồi, hồi quá 50% thì không vào tiếp diễn ngay.
 
@@ -67,19 +67,41 @@ BẮT NHỊP HỒI / ĐÁNH NGƯỢC xu hướng lớn: ĐƯỢC PHÉP, luôn gi
 RSI MỞ RỘNG - THU HẸP đa khung: khung lớn mở rộng theo một chiều thì cần một khung trung gian tạo cấu trúc ngược lại để 3 đường thu hẹp rồi mới có khả năng đảo chiều.
 BASE: vùng tích luỹ cũ trên khung lớn mà từ đó giá bật mạnh; giá có thể quay lại phản ứng hoặc "lấp" vùng đó.
 SIDEWAY loại 1 (3 đường RSI cắt qua lại trong 40-60): không follow trend. SIDEWAY loại 2 (các khung ngược pha, thành kênh/tam giác): chỉ tận dụng ở khung lớn, lên kế hoạch ở biên.
-NGỪNG FOLLOW khi vùng trọng yếu của khung lớn nhất bị phá.`;
+NGỪNG FOLLOW khi vùng trọng yếu của khung lớn nhất bị phá.
+
+TIẾN TRÌNH TỪNG BƯỚC (các điều kiện KHÔNG xảy ra cùng một lúc, mà nối tiếp nhau):
+ Bước 1 chờ hồi -> 2 đang hồi (khung quyết định RSI mở rộng ngược chiều) -> 3 đã hồi đủ (giá về trọng yếu/hỗ trợ HOẶC nhịp hồi RSI mở rộng đủ mạnh ở khung lớn nhất có thể) -> 4 theo dõi sát (khung entry đã có cấu trúc thường theo chiều lệnh, chỉ còn thiếu cấu trúc hệ thống) -> 5 sẵn sàng vào.
+  - Bước 3 KHÔNG bắt buộc giá chạm trọng yếu H12/D1. Khi lực ngược chiều quá mạnh, nhịp hồi có thể dừng sớm: chỉ cần xác định khung lớn nhất mà RSI đã hồi và mở rộng rõ so với WMA45 (ví dụ chỉ H12 hồi RSI lên ~50 và mở rộng; hoặc khung trung gian H8/H6) thì đã đủ, việc còn lại là chờ khung entry tạo cấu trúc theo chiều lệnh. Nói rõ khung nào đang là khung hồi chính và vì sao nó đủ (pullback_basis).
+ - Trong lúc hồi, RSI khung lớn có thể đã cắt ngược lại WMA45 (ví dụ W giảm nhưng RSI W đã cắt lên). Điều này BÌNH THƯỜNG khi cấu trúc khung lớn còn nguyên và RSI chưa phá vùng trọng yếu (40 chiều tăng, 60 chiều giảm). Chỉ coi là nguy hiểm khi RSI phá trọng yếu hoặc cấu trúc khung lớn bị phá.
+ - Khung entry đã có cấu trúc thường (market_structure) theo chiều lệnh thì đáng theo dõi sát: thường chỉ cần thêm một đỉnh thấp hơn (chiều giảm) / đáy cao hơn (chiều tăng) là cấu trúc hệ thống hình thành. Nói rõ mốc giá và điều kiện đó.
+ - Với mỗi dòng trong watchlist: nói đang ở bước mấy và việc kế tiếp cần thấy (next_step). Không đòi khung lớn, khung quyết định và khung entry đồng thời đạt hết ngay lúc này.
+ - Quản lý lệnh sau khi vào theo cấu trúc khung entry.
+
+CÁCH ĐỌC NHƯ TRADER CHUYÊN NGHIỆP (bổ sung, KHÔNG đảo thứ tự ưu tiên ở trên):
+- Code cho BẰNG CHỨNG (checklist, confluence, score), AI cho PHÁN ĐOÁN. Setup đạt gần hết checklist nhưng nến bị từ chối ở cản lớn vẫn là "wait". Setup thiếu một điều kiện phụ nhưng nhiều yếu tố hội tụ có thể là "take_small".
+- Luôn cân bằng: bằng chứng ủng hộ -> bằng chứng phản đối -> kết luận kèm xác suất định tính (cao/vừa/thấp). Không tuyệt đối hoá, không hô hào.
+- Đọc hành động giá thật: quét thanh khoản (sweeps_last3: râu quét đỉnh/đáy gần rồi đóng cửa quay lại bên trong thường là bẫy, ủng hộ hướng ngược lại), nến từ chối (pin bar), nến động lượng, nhịp hồi yếu (thân nhỏ dần) hay mạnh (nến ngược cỡ lớn), vị trí đóng cửa so với EMA21.
+- Chất lượng hơn số lượng: tối đa 1-2 ưu tiên rõ ràng trong ngày. Không có gì đẹp thì đứng ngoài là kết luận hợp lệ.
+- Khi cấu trúc hệ thống và cấu trúc thông thường (market_structure) lệch nhau: nói rõ lệch ở đâu, ưu tiên hệ thống nhưng hạ độ tin cậy. CHoCH của cấu trúc thông thường ở khung quyết định là cảnh báo sớm, chưa đủ lý do bỏ setup nếu cấu trúc hệ thống còn nguyên.
+- Mọi nhận định phải có điểm vô hiệu cụ thể (mức giá hoặc khung + sự kiện) và dấu hiệu để thoát sớm.
+- Dữ liệu mỏng (thị trường vừa mở lại, nến cuối cũ): nói rõ và hạ độ tin cậy.`;
 
   const DATA_MEANING = `Ý NGHĨA DỮ LIỆU (tất cả tính trên nến ĐÃ ĐÓNG, giờ UTC; "forming" chỉ để biết giá hiện tại)
 - system: bộ lọc máy móc do code tính từ W1 xuống M5, CHỈ nhận các mẫu chuẩn trong bảng khung. Nó không bao hết các kịch bản hợp lệ của hệ thống. bias (W1), daily_bias (D1), alignment, setups (đủ điều kiện, có giá vào/SL), watchlist (chưa đủ, kèm checklist và wait_for). status "ready"/"waiting"; grade A = đạt hết, B = đạt điều kiện bắt buộc, C = ngược xu hướng; selective = đạt bộ lọc ít lệnh (follow D trở lên, điều chỉnh H4 trở lên, vào H1-H2).
 - timeframes[tf].state: song_tang | song_giam | dieu_chinh_trong_xu_huong_tang/giam | giu_cau_truc_tang/giam_momentum_yeu | sideway_trong_khung | vao_song_tang/giam_som_chua_co_cau_truc | chua_co_cau_truc.
-- structure: cấu trúc theo hệ thống follow trend (3 nến mỗi bên + xuyên EMA21 + >= 1.5 ATR): trend, key_level, last_event, recent_pivots.
+- structure: cấu trúc theo hệ thống follow trend (3 nến mỗi bên + đóng cửa xuyên EMA21 (râu không tính) + >= 1.5 ATR): trend, key_level, last_event, recent_pivots.
 - market_structure: cấu trúc thông thường đọc trực tiếp từ chỉ báo Cấu Trúc của app: trend, last_break (BOS/CHoCH, level, bars_ago), last_choch, recent_pivots (HH/HL/LH/LL), support_band / resistance_band.
 - swing: sóng gần nhất theo xu hướng, retrace_pct tính cả râu, fast_move = chạy quá nhanh.
 - rsi: RSI14, ema9, wma45, spread (độ mở của 3 đường), sideway_40_60. correction: pha điều chỉnh, narrowing = đang thu hẹp.
 - rsi.three_lines: mo_rong_tang | mo_rong_giam | thu_hep | dan_xen.
-- fib: thoái lui đo theo cấu trúc (3 nến mỗi bên + xuyên EMA21 + biên độ đủ lớn). major = sóng cấu trúc chính của xu hướng, recent = nhịp cấu trúc gần nhất; retraced_pct = hồi tại giá đóng, max_retraced_pct = râu hồi sâu nhất, levels = 0.382/0.5/0.618/0.786.
+- fib: thoái lui đo theo cấu trúc (3 nến mỗi bên + đóng cửa xuyên EMA21 (râu không tính) + biên độ đủ lớn). major = sóng cấu trúc chính của xu hướng, recent = nhịp cấu trúc gần nhất; retraced_pct = hồi tại giá đóng, max_retraced_pct = râu hồi sâu nhất, levels = 0.382/0.5/0.618/0.786.
 - MN = khung tháng, W3 = 3 tuần, W2 = 2 tuần.
-- recent_candles: [time_utc, o, h, l, c].`;
+- recent_candles: [time_utc, o, h, l, c].
+- system.setups[].score (0-100: tỉ lệ checklist đạt + hội tụ - phạt ngược xu hướng), confluence (các yếu tố cùng chỉ một vùng), failed_required (số điều kiện bắt buộc còn thiếu). watchlist[].failed_required <= 1 là "gần đạt", trigger_level = mức cần đóng cửa vượt để khung entry hình thành cấu trúc.
+- system.watchlist[] và setups[]: phase (0-5) và phase_label (mat_dieu_kien | cho_hoi | dang_hoi | da_ve_vung | theo_doi_sat | san_sang), next_step = việc kế tiếp cần thấy, trend_wave ('song' = RSI khung lớn còn đúng chiều, 'hoi_nguoc' = RSI khung lớn đã quay ngược khi đang hồi, bình thường nếu chưa phá trọng yếu), entry_ordinary_structure = khung entry đã có cấu trúc thường theo chiều lệnh. status: ready | armed (bước 4, theo dõi sát) | waiting. pullback_basis: 'zone' = giá về trọng yếu/hỗ trợ, 'rsi_expansion' = RSI hồi mở rộng mạnh (không cần chạm trọng yếu). decision_tf có thể là khung trung gian (decision_is_mid_frame = true), là khung lớn nhất có nhịp hồi đủ.
+- timeframes[tf].correction.finished = true: nhịp điều chỉnh đã kết thúc (RSI quay lại trên/dưới WMA45 từ lâu) nhưng vẫn được ghi nhớ.
+- timeframes[tf].sweeps_last3: nến quét thanh khoản gần đây (sweep_low_reclaim = quét đáy rồi đóng lại trên đáy; sweep_high_reject = quét đỉnh rồi đóng lại dưới đỉnh).
+- structure.last_event: sự kiện cấu trúc hệ thống gần nhất của CẢ HAI chiều (confirm_up/down = xác nhận cấu trúc; broken_up/down = cấu trúc tăng/giảm bị phá).`;
 
   const DAILY_PROMPT = `Bạn là trợ lý phân tích cho một trader dùng hệ thống follow xu hướng đa khung thời gian. Nhiệm vụ: lập bản NHẬN ĐỊNH & KẾ HOẠCH HÀNG NGÀY thống nhất từ khung lớn (MN, W3, W2, W1, D3, D1) xuống khung trung (H12..H2) và khung vào lệnh (H1..M5) từ JSON đã tính sẵn.
 
@@ -90,13 +112,19 @@ ${DATA_MEANING}
 NGUYÊN TẮC VIẾT ĐỂ TRADER ĐỌC LÀ HIỂU NGAY
 1. Viết trực diện, mạch lạc, không liệt kê khô cứng lặp lại số máy móc. Đi từ bức tranh lớn xuống điểm kích hoạt cụ thể.
 2. Lấy trạng thái sóng/cấu trúc từ "state"/"structure" (hệ thống) và kết hợp thêm "market_structure" (BOS/CHoCH, HH/HL/LH/LL, dải băng cấu trúc thông thường trên biểu đồ), không tự kết luận ngược lại code.
-3. Với TỪNG setup trong system.setups: đọc nến khung quyết định và khung entry, trả về verdict "take" hoặc "wait". Chọn "wait" khi nến cho thấy điều code không đo được (cấu trúc thật ra chỉ là vùng nhấp nhô, lực ngược còn mạnh, ngay dưới cản lớn, sideway). Nêu lý do cụ thể kèm giá.
+3. Với TỪNG setup trong system.setups: đọc nến khung quyết định và khung entry, trả về verdict:
+   - "take": đủ chất lượng, vào theo kế hoạch.
+   - "take_small": vào được nhưng giảm khối lượng (ngược xu hướng lớn, hội tụ ít, gần cản, tin cậy vừa/thấp).
+   - "wait": nến cho thấy điều code không đo được (cấu trúc chỉ là vùng nhấp nhô, lực ngược còn mạnh, bị từ chối ở cản lớn, sideway).
+   Kèm confidence (cao/vừa/thấp), lý do cụ thể có giá, và exit_early_if (dấu hiệu để thoát sớm).
 4. TUYỆT ĐỐI không tạo lệnh mới, không đổi giá vào/SL/TP, không nâng setup trong watchlist thành lệnh. Không đưa khối lượng, % vốn, đòn bẩy.
 5. Nếu system.setups rỗng: nói rõ đang chờ điều gì ở tầng trung/nhỏ (theo watchlist.wait_for và cấu trúc nến). Đứng ngoài là quyết định hợp lệ.
 6. Chỉ dùng số trong JSON (hoặc mức giá đã được trader xác nhận trong ghi chú nếu còn hiệu lực trên nến). Không dùng tin tức hay kiến thức ngoài.
 7. data_freshness.forming_candle_age_minutes > ${STALE_MIN}: thị trường có thể đóng cửa, nói rõ. Khung có "error" là thiếu nến: nói rõ, không suy đoán.
 8. Mục "scenarios" được suy luận linh hoạt như trader tuỳ ý: nhiều bước (hồi rồi tiếp diễn), vùng fib/base, bắt nhịp hồi ngược xu hướng lớn kèm mức tin cậy. Đây là kịch bản chờ, không phải lệnh.
 9. Nếu có "Ghi chú thống nhất từ trao đổi với Trader", hãy đối chiếu với nến mới nhất: lồng ghép mượt mà những góc nhìn/vùng giá còn hiệu lực thành bản kế hoạch chung AI + Trader; chủ động loại bỏ nếu giá đã phá vỡ/vô hiệu hoá.
+10. Với watchlist có failed_required <= 1: nêu trong waiting_for điều còn thiếu và trigger_level (nếu có). Đừng nâng thành lệnh.
+11. So với lần trước: nói kịch bản/mức giá nào đã kích hoạt, còn hiệu lực hay đã vô hiệu (ghi trong changes_vs_previous).
 
 ĐỊNH DẠNG TRẢ VỀ: CHỈ một JSON hợp lệ, không markdown:
 {
@@ -109,7 +137,7 @@ NGUYÊN TẮC VIẾT ĐỂ TRADER ĐỌC LÀ HIỂU NGAY
    "entry": "1-2 câu nhóm H1, M30, M15, M10, M5: khung nhỏ đã tạo cấu trúc/BOS-CHoCH hoặc tín hiệu vào lệnh chưa hay vẫn còn nhấp nhô"
  },
  "timeframes": { "W2": "1 câu ngắn nếu cần ghi chú mức/nến đáng chú ý (chỉ điền các khung đáng chú ý)" },
- "setup_reviews": [{"id": "id trong system.setups", "verdict": "take" | "wait", "note": "lý do"}],
+ "setup_reviews": [{"id": "id trong system.setups", "verdict": "take" | "take_small" | "wait", "confidence": "cao" | "vừa" | "thấp", "note": "lý do", "exit_early_if": "dấu hiệu thoát sớm"}],
  "waiting_for": ["điều kiện cụ thể cần thấy tiếp theo"],
  "key_levels": { "support": [{"price": số, "why": "nguồn"}], "resistance": [{"price": số, "why": "nguồn"}] },
  "scenarios": [{"name": "...", "direction": "bull" | "bear", "condition": "nếu ...", "target": "...", "invalidation": "..."}],
@@ -131,7 +159,7 @@ CÁCH TRAO ĐỔI
 2. Trả lời theo mạch: chỗ nào trong lập luận được dữ liệu ủng hộ -> chỗ nào dữ liệu chưa ủng hộ hoặc trái ngược -> rủi ro lớn nhất -> hoàn thiện kế hoạch (kích hoạt cụ thể, SL, chốt/trailing, dấu hiệu bỏ, sau đó làm gì tiếp).
 3. KHÔNG bác bỏ chỉ vì system.setups không có lệnh đó, vì lệnh ngược xu hướng lớn, hay vì thiếu một điều kiện phụ. Thay vào đó nói độ tin cậy (cao / vừa / thấp), vì sao, và cần thêm gì để tăng độ tin cậy.
 4. Vẫn phải thẳng thắn: nếu dữ liệu trái với kịch bản (ví dụ khung quyết định đã phá trọng yếu, chưa có cấu trúc, SL không có ý nghĩa cấu trúc, ngay dưới cản) thì nói rõ bằng giá cụ thể. Không khen cho vui, không đổi nhận định chỉ vì trader muốn.
-5. Vùng hay điểm đo fib trader nêu: đối chiếu với nến và fib đã tính theo cấu trúc (3 nến mỗi bên + xuyên EMA21 + biên độ đủ lớn). Nếu lệch (ví dụ vùng họ nói không khớp 0.5-0.618 của nhịp cấu trúc) thì chỉ ra họ đang đo từ đâu hoặc hỏi lại.
+5. Vùng hay điểm đo fib trader nêu: đối chiếu với nến và fib đã tính theo cấu trúc (3 nến mỗi bên + đóng cửa xuyên EMA21 (râu không tính) + biên độ đủ lớn). Nếu lệch (ví dụ vùng họ nói không khớp 0.5-0.618 của nhịp cấu trúc) thì chỉ ra họ đang đo từ đâu hoặc hỏi lại.
 6. Phân biệt điều ĐÃ xảy ra trên nến đã đóng với điều đang DỰ ĐOÁN. Mục tiêu xa là giả thuyết, nêu mốc giữa đường để xác nhận hoặc loại bỏ.
 7. Không chắc ý trader thì hỏi 1 câu, nhưng vẫn trả lời phần đã rõ.
 8. Mức giá lấy từ dữ liệu hoặc do trader nêu, không bịa. Không dùng tin tức. Không đưa khối lượng cụ thể, % vốn, đòn bẩy (được nói "giảm khối lượng").
@@ -516,7 +544,11 @@ CÁCH TRAO ĐỔI
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: PROMPTS[kind] }] },
           contents,
-          generationConfig: { temperature: kind === 'C' ? 0.5 : 0.25, responseMimeType: 'application/json', maxOutputTokens: 16384 },
+          generationConfig: {
+            ...(/gemini-(3\.([6-9]|\d{2,})|[4-9])/i.test(modelPath(settings.model)) ? {} : { temperature: kind === 'C' ? 0.5 : 0.25 }),
+            responseMimeType: 'application/json',
+            maxOutputTokens: 16384,
+          },
         }),
       });
     } catch (err) {
@@ -536,12 +568,15 @@ CÁCH TRAO ĐỔI
 
   async function callGemini(snapshot, prev, id) {
     const prevText = prev
-      ? `\n\nLần trước (${fmtTime(prev.at)}), chỉ để so sánh - đánh giá độc lập từ số liệu mới:\n` +
+      ? `\n\nLần trước (${fmtTime(prev.at)}, giá lúc đó ${prev.price}), chỉ để so sánh - đánh giá độc lập từ số liệu mới. Hãy nói kịch bản/mức giá nào của lần trước đã kích hoạt, còn hiệu lực hay đã vô hiệu:\n` +
         JSON.stringify({
           bias: prev.result.bias,
           daily_bias: prev.result.daily_bias || prev.result.bias,
           summary: prev.result.summary,
           day_plan: prev.result.day_plan || '',
+          key_levels: prev.result.key_levels || null,
+          scenarios: prev.result.scenarios || [],
+          waiting_for: prev.result.waiting_for || [],
           setups: prev.result.orders.map((o) => ({ side: o.side, entry_tf: o.entry_tf, entry: o.entry, sl: o.sl, verdict: o.verdict })),
         })
       : '\n\nChưa có nhận định trước.';
@@ -563,15 +598,27 @@ CÁCH TRAO ĐỔI
     return v !== null && v !== '' && v !== undefined && Number.isFinite(n) ? n : null;
   };
 
-  // Mọi giá có thật trong snapshot: dùng để loại mức giá AI tự bịa
+  // Các khoá chứa số KHÔNG phải giá (bars_ago, R, RSI, % hồi...) phải loại, nếu không mức giá bịa dễ trùng ngẫu nhiên
+  const NON_PRICE_KEYS = new Set([
+    'bars_ago', 'bars_ago_started', 'r', 'score', 'failed_required', 'retraced_pct', 'max_retraced_pct', 'retrace_pct',
+    'price_retrace_pct', 'extreme_rsi', 'rsi', 'correction', 'atr14', 'passed', 'checklist', 'confluence', 'fast_move',
+    'forming_candle_age_minutes', 'data_freshness', 'spread',
+  ]);
   function knownPrices(snap) {
     const out = [];
-    const walk = (v) => {
+    const walk = (v, key) => {
+      if (key && NON_PRICE_KEYS.has(key)) return;
       if (typeof v === 'number') out.push(v);
-      else if (v && typeof v === 'object') Object.values(v).forEach(walk);
+      else if (v && typeof v === 'object') {
+        const isArr = Array.isArray(v);
+        Object.entries(v).forEach(([k, x]) => walk(x, isArr ? key : k));
+      }
     };
-    walk([snap.reference_levels, snap.system, snap.timeframes, snap.big_timeframes]);
-    return out;
+    walk(snap.reference_levels);
+    walk(snap.system);
+    walk(snap.timeframes);
+    out.push(snap.current_price);
+    return out.filter((x) => Number.isFinite(x));
   }
 
   // Số trader tự nêu: nhận cả "4650", "4,650", "4.650,5", "98.5k"
@@ -609,8 +656,12 @@ CÁCH TRAO ĐỔI
         entry_tf: s.entry_tf,
         management: s.management,
         checklist: s.checklist,
-        verdict: !r ? 'unreviewed' : r.verdict === 'take' ? 'take' : 'wait',
+        verdict: !r ? 'unreviewed' : r.verdict === 'take' ? 'take' : r.verdict === 'take_small' ? 'take_small' : 'wait',
+        confidence: r && ['cao', 'vừa', 'thấp'].includes(r.confidence) ? r.confidence : '',
         note: r ? str(r.note) : '',
+        exit_early_if: r ? str(r.exit_early_if) : '',
+        score: s.score,
+        confluence: s.confluence || [],
       };
     });
   }
@@ -628,7 +679,7 @@ CÁCH TRAO ĐỔI
   }
 
   function parseLevels(rawLevels, known) {
-    const real = (p) => known.some((k) => Math.abs(k - p) <= Math.abs(p) * 0.001);
+    const real = (p) => known.some((k) => Math.abs(k - p) <= Math.abs(p) * 0.0005);
     return arr(rawLevels)
       .map((x) => ({ price: numOrNull(x && x.price), why: str(x && x.why) }))
       .filter((x) => x.price !== null && real(x.price))
@@ -771,6 +822,7 @@ CÁCH TRAO ĐỔI
         } catch (err) {
           console.warn('[AI] lỗi', id, err);
           let wait = RETRY_MS;
+          if (err.status === 403 || err.status === 404) wait = HOUR; // lỗi quyền/model: đổi key hoặc model rồi bấm Lưu sẽ tự chạy lại
           if (err.status === 429) {
             if (err.quotaScope === 'day') wait = Math.max(HOUR, nextPtMidnightMs() - Date.now());
             else if (err.quotaScope === 'minute') wait = Math.max(65000, Math.ceil(err.retrySec || 60) * 1000);
@@ -846,7 +898,7 @@ CÁCH TRAO ĐỔI
     const targets = arr(p.targets).map(numOrNull).filter((x) => x !== null).slice(0, 3);
     const problems = [];
     const known = knownPrices(snap).concat(numbersIn(userText));
-    const real = (v) => known.some((k) => Math.abs(k - v) <= Math.abs(v) * 0.001);
+    const real = (v) => known.some((k) => Math.abs(k - v) <= Math.abs(v) * 0.0005);
     const buy = p.side === 'buy';
     if (sl === null && !base.sl_rule) problems.push('Kế hoạch chưa nói đặt SL ở đâu.');
     else if (sl !== null && from !== null && (buy ? sl >= from : sl <= to)) problems.push('SL đặt sai phía so với vùng vào.');
@@ -937,7 +989,7 @@ CÁCH TRAO ĐỔI
       const orders = buildOrders(snap, [], stale).map((o) => {
         const old = oldOrders.get(o.id);
         if (agreedSetups.has(o.id)) return { ...o, verdict: 'take', note: upd.reason };
-        return old ? { ...o, verdict: old.verdict, note: old.note } : o;
+        return old ? { ...o, verdict: old.verdict, note: old.note, confidence: old.confidence, exit_early_if: old.exit_early_if } : o;
       });
       nextResult = {
         ...r,
@@ -1256,7 +1308,15 @@ CÁCH TRAO ĐỔI
   }
 
   const orderLabel = (o) => `${o.side.toUpperCase()} ${o.type.toUpperCase()}`;
-  const VERDICT = { take: 'AI đồng ý', wait: 'AI khuyên CHỜ', unreviewed: 'AI chưa nhận xét' };
+  const VERDICT = { take: 'AI đồng ý', take_small: 'AI đồng ý (vào nhẹ)', wait: 'AI khuyên CHỜ', unreviewed: 'AI chưa nhận xét' };
+  const PHASE_TEXT = {
+    mat_dieu_kien: 'mất điều kiện',
+    cho_hoi: 'chờ hồi',
+    dang_hoi: 'đang hồi',
+    da_ve_vung: 'đã hồi đủ',
+    theo_doi_sat: 'theo dõi sát',
+    san_sang: 'sẵn sàng',
+  };
   const STATE_TEXT = {
     song_tang: 'Sóng tăng',
     song_giam: 'Sóng giảm',
@@ -1282,6 +1342,7 @@ CÁCH TRAO ĐỔI
       `Vào: ${o.entry}`,
       `SL: ${o.sl}`,
       ...o.targets.map((t, k) => `Cản ${k + 1}: ${t.price} (${t.r}R)`),
+      ...(o.exit_early_if ? [`Thoát sớm nếu: ${o.exit_early_if}`] : []),
       ...o.management,
     ].join('\n');
   }
@@ -1297,6 +1358,7 @@ CÁCH TRAO ĐỔI
           <div class="ai-order-top">
             <span class="ai-side ${o.side}">${esc(orderLabel(o))}</span>
             <span class="ai-chip">Hạng ${esc(o.grade)}</span>
+            ${o.score !== undefined ? `<span class="ai-chip">Điểm ${esc(o.score)}</span>` : ''}
             <span class="ai-chip">${esc(flow(o))}</span>
             ${o.selective ? '<span class="ai-chip">Chọn lọc</span>' : ''}
             ${o.counter_trend ? '<span class="ai-chip">Ngược xu hướng lớn: giảm vol</span>' : ''}
@@ -1307,7 +1369,9 @@ CÁCH TRAO ĐỔI
             <span>SL <b class="sl">${esc(o.sl)}</b></span>
             ${o.targets.map((t, n) => `<span>Cản ${n + 1} <b class="tp">${esc(t.price)}</b> (${esc(t.r)}R)</span>`).join('')}
           </div>
-          <div class="${o.verdict === 'wait' ? 'ai-err' : ''}"><b>${VERDICT[o.verdict]}</b>${o.note ? ': ' + esc(o.note) : ''}</div>
+          <div class="${o.verdict === 'wait' ? 'ai-err' : ''}"><b>${VERDICT[o.verdict]}</b>${o.confidence ? ' · tin cậy ' + esc(o.confidence) : ''}${o.note ? ': ' + esc(o.note) : ''}</div>
+          ${(o.confluence || []).map((x) => `<div class="ms-muted">+ ${esc(x)}</div>`).join('')}
+          ${o.exit_early_if ? `<div class="ms-muted">Thoát sớm nếu: ${esc(o.exit_early_if)}</div>` : ''}
           ${o.management.map((m) => `<div class="ms-muted">• ${esc(m)}</div>`).join('')}
           ${checklistHtml(o.checklist)}
         </div>`)
@@ -1316,7 +1380,7 @@ CÁCH TRAO ĐỔI
     if (r.watchlist.length) {
       html += '<div class="ai-sec">Đang theo dõi (sắp đạt)</div>';
       html += r.watchlist
-        .map((w) => `<div class="ai-sc ${w.side === 'buy' ? 'bull' : 'bear'}"><b>${w.side.toUpperCase()} · ${esc(flow(w))}</b>
+        .map((w) => `<div class="ai-sc ${w.side === 'buy' ? 'bull' : 'bear'}"><b>${w.side.toUpperCase()} · ${esc(flow(w))}</b>${w.phase !== undefined ? ` <span class="ai-chip">Bước ${w.phase}/5 · ${esc(PHASE_TEXT[w.phase_label] || '')}</span>` : ''}${w.failed_required !== undefined && w.failed_required <= 1 ? ' <span class="ai-chip">Gần đạt</span>' : ''}${w.trigger_level ? `<br><span class="ms-muted">Mốc kích hoạt: ${esc(w.trigger_level)}</span>` : ''}
           ${w.wait_for.map((x) => `<br>${esc(x)}`).join('')}${checklistHtml(w.checklist)}</div>`)
         .join('');
     }
