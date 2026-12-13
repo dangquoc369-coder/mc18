@@ -69,7 +69,15 @@ BASE: vùng tích luỹ cũ trên khung lớn mà từ đó giá bật mạnh; g
 SIDEWAY loại 1 (3 đường RSI cắt qua lại trong 40-60): không follow trend. SIDEWAY loại 2 (các khung ngược pha, thành kênh/tam giác): chỉ tận dụng ở khung lớn, lên kế hoạch ở biên.
 NGỪNG FOLLOW khi vùng trọng yếu của khung lớn nhất bị phá.
 
+CẢNH BÁO SỚM TỪ KHUNG NHỎ (system.early_warning):
+ - Đảo chiều hiếm khi bắt đầu ở khung lớn. Thường là: khung nhỏ (M5-M30) tạo cấu trúc ngược xu hướng chính -> lan lên H1-H4 -> RSI các khung H6-D1 mở rộng theo chiều hồi -> khung lớn phá cấu trúc. Mức cảnh báo (level 0-4) do code tính, AI không đổi.
+ - level 1-2: chỉ là nhịp hồi nhỏ/trung bình: setup thuận xu hướng chính vẫn đáng theo dõi nhưng nên chờ bước 4-5 và không vào sớm.
+ - level 3: có thể có nhịp hồi lớn: nói rõ vùng hồi dự kiến (zone.levels), không vào theo xu hướng chính ở khung nhỏ khi giá còn đang hồi; có thể cân nhắc bắt nhịp hồi ngược chiều với khối lượng nhỏ nếu setup đạt.
+ - level 4: cảnh báo đảo chiều sớm: nói rõ mức xác nhận đảo chiều (zone.reversal_level) và điều gì cần thấy tiếp theo; chưa phải kết luận đảo chiều cho đến khi mức đó bị phá bằng giá đóng cửa.
+ - Đọc cả các khung nhỏ: khung nào đã có sóng/cấu trúc ngược (early_warning.frames), khung nào mới chỉ vào sóng sớm hoặc mở rộng RSI. Nêu khung nhỏ nhất bắt đầu và khung lớn nhất đã bị lan tới.
+
 TIẾN TRÌNH TỪNG BƯỚC (các điều kiện KHÔNG xảy ra cùng một lúc, mà nối tiếp nhau):
+ - Trong mỗi nhóm khung (khung quyết định như H12/D1; khung entry như H2/H4) chỉ cần MỘT khung có tín hiệu trước là đủ để theo dõi và báo, không đòi cả hai cùng có, cũng không đòi khung lớn hơn có trước (ví dụ H4 chưa có cấu trúc nhưng H2 đã có thì vẫn tính). Mỗi khung entry được đánh giá riêng; trong system.setups có thể có nhiều setup cùng một dòng nhưng khác entry_tf, SL và cách dời SL theo đúng khung entry của setup đó. Nhận xét từng setup độc lập, đừng gộp.
  Bước 1 chờ hồi -> 2 đang hồi (khung quyết định RSI mở rộng ngược chiều) -> 3 đã hồi đủ (giá về trọng yếu/hỗ trợ HOẶC nhịp hồi RSI mở rộng đủ mạnh ở khung lớn nhất có thể) -> 4 theo dõi sát (khung entry đã có cấu trúc thường theo chiều lệnh, chỉ còn thiếu cấu trúc hệ thống) -> 5 sẵn sàng vào.
   - Bước 3 KHÔNG bắt buộc giá chạm trọng yếu H12/D1. Khi lực ngược chiều quá mạnh, nhịp hồi có thể dừng sớm: chỉ cần xác định khung lớn nhất mà RSI đã hồi và mở rộng rõ so với WMA45 (ví dụ chỉ H12 hồi RSI lên ~50 và mở rộng; hoặc khung trung gian H8/H6) thì đã đủ, việc còn lại là chờ khung entry tạo cấu trúc theo chiều lệnh. Nói rõ khung nào đang là khung hồi chính và vì sao nó đủ (pullback_basis).
  - Trong lúc hồi, RSI khung lớn có thể đã cắt ngược lại WMA45 (ví dụ W giảm nhưng RSI W đã cắt lên). Điều này BÌNH THƯỜNG khi cấu trúc khung lớn còn nguyên và RSI chưa phá vùng trọng yếu (40 chiều tăng, 60 chiều giảm). Chỉ coi là nguy hiểm khi RSI phá trọng yếu hoặc cấu trúc khung lớn bị phá.
@@ -100,6 +108,7 @@ CÁCH ĐỌC NHƯ TRADER CHUYÊN NGHIỆP (bổ sung, KHÔNG đảo thứ tự �
 - system.setups[].score (0-100: tỉ lệ checklist đạt + hội tụ - phạt ngược xu hướng), confluence (các yếu tố cùng chỉ một vùng), failed_required (số điều kiện bắt buộc còn thiếu). watchlist[].failed_required <= 1 là "gần đạt", trigger_level = mức cần đóng cửa vượt để khung entry hình thành cấu trúc.
 - system.watchlist[] và setups[]: phase (0-5) và phase_label (mat_dieu_kien | cho_hoi | dang_hoi | da_ve_vung | theo_doi_sat | san_sang), next_step = việc kế tiếp cần thấy, trend_wave ('song' = RSI khung lớn còn đúng chiều, 'hoi_nguoc' = RSI khung lớn đã quay ngược khi đang hồi, bình thường nếu chưa phá trọng yếu), entry_ordinary_structure = khung entry đã có cấu trúc thường theo chiều lệnh. status: ready | armed (bước 4, theo dõi sát) | waiting. pullback_basis: 'zone' = giá về trọng yếu/hỗ trợ, 'rsi_expansion' = RSI hồi mở rộng mạnh (không cần chạm trọng yếu). decision_tf có thể là khung trung gian (decision_is_mid_frame = true), là khung lớn nhất có nhịp hồi đủ.
 - timeframes[tf].correction.finished = true: nhịp điều chỉnh đã kết thúc (RSI quay lại trên/dưới WMA45 từ lâu) nhưng vẫn được ghi nhớ.
+- system.early_warning: main_trend (chiều xu hướng chính), level 0-4 và label (khong | nhip_hoi_nho | nhip_hoi_trung | nhip_hoi_lon | dao_chieu_som), frames[] (các khung có dấu hiệu theo CHIỀU HỒI: structure = cấu trúc hệ thống, wave = cấu trúc + RSI đúng chiều, early = RSI vừa cắt WMA45, rsi_expanding = 3 đường RSI mở rộng, ordinary = cấu trúc thông thường đã theo chiều hồi), broken_main (khung lớn đã phá cấu trúc xu hướng chính), reasons, zone (tf khung lớn nhất còn xu hướng chính, current_retrace_pct, levels Fibo 0.382/0.5/0.618, reversal_level = mức thủng thì xu hướng chính bị phá).
 - timeframes[tf].sweeps_last3: nến quét thanh khoản gần đây (sweep_low_reclaim = quét đáy rồi đóng lại trên đáy; sweep_high_reject = quét đỉnh rồi đóng lại dưới đỉnh).
 - structure.last_event: sự kiện cấu trúc hệ thống gần nhất của CẢ HAI chiều (confirm_up/down = xác nhận cấu trúc; broken_up/down = cấu trúc tăng/giảm bị phá).`;
 
@@ -129,6 +138,7 @@ NGUYÊN TẮC VIẾT ĐỂ TRADER ĐỌC LÀ HIỂU NGAY
 ĐỊNH DẠNG TRẢ VỀ: CHỈ một JSON hợp lệ, không markdown:
 {
  "confidence": số nguyên 0-100,
+  "warning_note": "1-2 câu: dấu hiệu sớm từ khung nhỏ đang cảnh báo gì (nhịp hồi nhỏ/lớn hay đảo chiều), khung nào bắt đầu, mức giá cần theo dõi; rỗng nếu level = 0",
  "summary": "2-3 câu ngắn gọn, dễ hiểu: xu hướng lớn (W1/D1), cấu trúc thông thường BOS/CHoCH nổi bật, thị trường đang ở nhịp nào",
  "day_plan": "3-4 câu hành động cụ thể: ưu tiên canh chiều nào, vùng giá & khung nào, tín hiệu kích hoạt vào lệnh là gì, khi nào đứng ngoài",
  "layers": {
@@ -722,6 +732,8 @@ CÁCH TRAO ĐỔI
       alignment: snap.system.alignment,
       out_of_phase: snap.system.out_of_phase,
       anchor_tf: snap.system.anchor_tf,
+      early_warning: snap.system.early_warning || null, // do code quyết định
+      warning_note: str(obj.warning_note),
       stale,
       confidence: Math.max(0, Math.min(100, Math.round(Number(obj.confidence) || 0))),
       summary: str(obj.summary),
@@ -792,18 +804,46 @@ CÁCH TRAO ĐỔI
     state[id] = { ...(state[id] || {}), lastOkAt: Date.now(), retryAt: 0, lastError: null, note: '' };
     if (view.sym === id) view.sel = 0;
 
-    if (settings.notify && typeof NotificationsModule !== 'undefined') {
-      const title = `AI · ${id}`;
-      if (prev && prev.result.bias !== result.bias) {
-        NotificationsModule.notify(title, `Xu hướng ${result.anchor_tf} đổi: ${BIAS[prev.result.bias].text} → ${BIAS[result.bias].text}`);
-      } else if (prev && prev.result.daily_bias && result.daily_bias && prev.result.daily_bias !== result.daily_bias) {
-        NotificationsModule.notify(title, `Xu hướng D1 đổi: ${BIAS[prev.result.daily_bias].text} → ${BIAS[result.daily_bias].text}`);
+
+if (settings.notify && typeof NotificationsModule !== 'undefined') {
+  const title = `AI · ${id}`;
+
+  if (prev && prev.result.bias !== result.bias) {
+    NotificationsModule.notify(title, `Xu hướng ${result.anchor_tf} đổi: ${BIAS[prev.result.bias].text} → ${BIAS[result.bias].text}`);
+  } else if (prev && prev.result.daily_bias && result.daily_bias && prev.result.daily_bias !== result.daily_bias) {
+    NotificationsModule.notify(title, `Xu hướng D1 đổi: ${BIAS[prev.result.daily_bias].text} → ${BIAS[result.daily_bias].text}`);
+  }
+
+  const old = new Set(((prev && prev.result.orders) || []).map((o) => o.id));
+
+  result.orders
+    .filter((o) => o.verdict !== 'wait' && !old.has(o.id))
+    .forEach((o) => NotificationsModule.notify(title, `Setup mới: ${o.side.toUpperCase()} ${o.entry_tf} vào ${o.entry}, SL ${o.sl} (hạng ${o.grade})`));
+
+  // Báo sớm: dòng vừa vào bước 4
+  // Cấu trúc thường khung entry đã theo chiều, chỉ còn chờ cấu trúc hệ thống
+  const oldWatch = new Set(
+    ((prev && prev.result.watchlist) || [])
+      .filter((w) => w.phase >= 4)
+      .map((w) => w.id)
+  );
+
+  (result.watchlist || [])
+    .filter((w) => w.phase >= 4 && !oldWatch.has(w.id))
+    .forEach((w) =>
+      NotificationsModule.notify(
+        title,
+        `Theo dõi sát: ${w.side.toUpperCase()} ${w.entry_tf} (${w.trend_tf} → ${w.decision_tf || '?'}): ${w.next_step || ''}`
+      )
+      
+    );
+          const ew = result.early_warning;
+      const pew = prev && prev.result.early_warning;
+      if (ew && ew.level >= 2 && (!pew || ew.level > pew.level || pew.main_trend !== ew.main_trend)) {
+        NotificationsModule.notify(title, `${WARN_TEXT[ew.level]} (xu hướng chính ${ew.main_trend === 'up' ? 'tăng' : 'giảm'}): ${(ew.reasons || [])[0] || ''}`);
       }
-      const old = new Set(((prev && prev.result.orders) || []).map((o) => o.id));
-      result.orders
-        .filter((o) => o.verdict !== 'wait' && !old.has(o.id))
-        .forEach((o) => NotificationsModule.notify(title, `Setup mới: ${o.side.toUpperCase()} ${o.entry_tf} vào ${o.entry}, SL ${o.sl} (hạng ${o.grade})`));
-    }
+}
+
   }
 
   async function runDue(manual) {
@@ -1000,6 +1040,7 @@ CÁCH TRAO ĐỔI
         alignment: snap.system.alignment,
         out_of_phase: snap.system.out_of_phase,
         anchor_tf: snap.system.anchor_tf,
+        early_warning: snap.system.early_warning || null,
         watchlist: snap.system.watchlist,
         states: buildStatesFromSnap(snap),
         layers: { ...(r.layers || { macro: '', swing: '', entry: '' }) },
@@ -1025,6 +1066,7 @@ CÁCH TRAO ĐỔI
         alignment: snap.system.alignment,
         out_of_phase: snap.system.out_of_phase,
         anchor_tf: snap.system.anchor_tf,
+        early_warning: snap.system.early_warning || null,
         stale,
         confidence: upd.confidence !== null ? upd.confidence : 65,
         summary: '',
@@ -1297,6 +1339,11 @@ CÁCH TRAO ĐỔI
 #aiBody details{margin-top:8px;font-size:11.5px}
 #aiBody details>summary{cursor:pointer;color:var(--text-secondary);font-weight:600}
 #aiBody details pre{white-space:pre-wrap;word-break:break-all;font-family:var(--font-mono);font-size:10px;max-height:220px;overflow:auto;background:var(--bg-panel);border:1px solid var(--border-color);border-radius:var(--radius-sm);padding:6px;margin-top:4px}
+.ai-warn{border:1px solid var(--border-color);border-left:3px solid var(--yellow);background:var(--bg-elevated);border-radius:var(--radius-sm);padding:7px 10px;margin:0 0 8px;font-size:12px;line-height:1.5}
+.ai-warn.l3{border-left-color:#d97706}
+.ai-warn.l4{border-left-color:var(--red)}
+.ai-warn-top{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:4px}
+.ai-warn-chips{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:4px}
 `;
 
   function injectCss() {
@@ -1309,6 +1356,13 @@ CÁCH TRAO ĐỔI
 
   const orderLabel = (o) => `${o.side.toUpperCase()} ${o.type.toUpperCase()}`;
   const VERDICT = { take: 'AI đồng ý', take_small: 'AI đồng ý (vào nhẹ)', wait: 'AI khuyên CHỜ', unreviewed: 'AI chưa nhận xét' };
+  const WARN_TEXT = [
+    'Chưa có dấu hiệu',
+    'Có nhịp hồi nhỏ (khung nhỏ)',
+    'Nhịp hồi trung bình',
+    'Có thể có nhịp hồi lớn',
+    'Cảnh báo đảo chiều sớm',
+  ];
   const PHASE_TEXT = {
     mat_dieu_kien: 'mất điều kiện',
     cho_hoi: 'chờ hồi',
@@ -1420,6 +1474,26 @@ CÁCH TRAO ĐỔI
       : '';
   }
 
+    function renderWarning(r) {
+    const w = r.early_warning;
+    if (!w || !w.level) return '';
+    const chips = (w.frames || [])
+      .filter((f) => f.wave || f.structure || f.rsi_expanding || f.early)
+      .map((f) => {
+        const tag = f.wave ? 'sóng' : f.structure ? 'cấu trúc' : f.rsi_expanding ? 'RSI mở rộng' : 'vào sóng sớm';
+        return `<span class="ai-chip">${esc(f.tf)}: ${tag}</span>`;
+      })
+      .join(' ');
+    const z = w.zone;
+    return `<div class="ai-warn l${w.level}">
+      <div class="ai-warn-top"><b>${esc(WARN_TEXT[w.level])}</b><span class="ai-chip">xu hướng chính: ${w.main_trend === 'up' ? 'tăng' : 'giảm'}</span></div>
+      ${chips ? `<div class="ai-warn-chips">${chips}</div>` : ''}
+      ${(w.reasons || []).map((x) => `<div class="ai-p ms-muted">• ${esc(x)}</div>`).join('')}
+      ${r.warning_note ? `<div class="ai-p">${esc(r.warning_note)}</div>` : ''}
+      ${z ? `<div class="ai-p ms-muted">Vùng hồi dự kiến (${esc(z.tf)}, đã hồi ${esc(z.current_retrace_pct)}%): 0.382 = ${esc(z.levels['0.382'])} · 0.5 = ${esc(z.levels['0.5'])} · 0.618 = ${esc(z.levels['0.618'])}. Xu hướng chính bị phá nếu đóng cửa vượt <b>${esc(z.reversal_level)}</b>.</div>` : ''}
+    </div>`;
+  }
+
   function renderAnalysis(id) {
     const list = history[id] || [];
     const e = list[view.sel] || list[0];
@@ -1451,6 +1525,7 @@ CÁCH TRAO ĐỔI
 
     return `
       ${trendStrip}
+      ${renderWarning(r)}
       <div class="ai-head">
         <span class="ai-chip">tin cậy ${r.confidence}%</span>
         <span class="ai-chip">${esc(ALIGN[r.alignment] || '')}</span>

@@ -453,8 +453,8 @@ const AiIndicators = (function () {
   const strongPull = (k) => k.maxSpread >= CFG.pullbackSpread && k.rsiDrop >= CFG.pullbackRsiMove;
 
   // Chọn khung hồi: ưu tiên khung LỚN NHẤT có nhịp hồi "đủ" (giá về vùng HOẶC RSI hồi mở rộng mạnh) và chưa phá trọng yếu.
-  function pickDecision(A, row, dir) {
-    const mk = (tf, mid) => ({ tf, mid, v: view(A, tf, dir) });
+  function pickDecision(A, row, dir, onlyTf) {
+    const mk = (tf, mid) => ({ tf, mid, v: !onlyTf || tf === onlyTf ? view(A, tf, dir) : null });
     const cands = row.decision
       .map((tf) => mk(tf, false))
       .concat(midFrames(row).map((tf) => mk(tf, true)))
@@ -478,10 +478,11 @@ const AiIndicators = (function () {
     return std[0] || cands.sort((a, b) => rank(b.tf) - rank(a.tf))[0];
   }
 
-  function pickEntry(A, row, dir, decision) {
+  function pickEntry(A, row, dir, decision, onlyTf) {
     const since = decision ? decision.v.c[decision.v.mom.correction.start].time : null;
     const wantOrd = dir === 1 ? 'up' : 'down';
     const opts = row.entry
+      .filter((tf) => !onlyTf || tf === onlyTf)
       .map((tf) => ({ tf, v: view(A, tf, dir) }))
       .filter((x) => x.v && x.v.mom)
       .map((x) => {
@@ -496,7 +497,7 @@ const AiIndicators = (function () {
 
   const MANAGE_DOWN = { H1: ['M30', 'M10-M15'], M30: ['M15', 'M5-M10'], M15: ['M10', 'M5'], M10: ['M5', 'M5'] };
 
-  function evaluateRow(A, row, dir, mode, price, px) {
+  function evaluateRow(A, row, dir, mode, price, px, opt = {}) {
     const trendOpts = row.trend
       .map((tf) => ({ tf, v: view(A, tf, dir) }))
       .filter((x) => x.v && x.v.mom && x.v.st.trend === 1)
@@ -535,7 +536,7 @@ const AiIndicators = (function () {
       if (!isAnchorRow) check(`${anchorTf} đồng pha ${word}`, anchor.st.trend === 1, false);
     }
 
-    const decision = pickDecision(A, row, dir);
+    const decision = pickDecision(A, row, dir, opt.decisionTf);
     check(`Có khung đang hồi/điều chỉnh (${row.decision.concat(midFrames(row)).join('/')})`, decision);
     if (decision) {
       const k = decision.v.mom.correction;
@@ -549,7 +550,7 @@ const AiIndicators = (function () {
     if (sw && sw.fast) check(`${trend.tf} tăng/giảm quá nhanh: hồi ${(sw.retrace * 100).toFixed(0)}% (tối đa 50%)`, sw.retrace <= CFG.fastRetraceMax);
     else if (sw) check(`${trend.tf} hồi ${(sw.retrace * 100).toFixed(0)}% (nên <= 61.8%)`, sw.retrace <= CFG.firstRetraceMax, false);
 
-    const entry = pickEntry(A, row, dir, decision);
+    const entry = pickEntry(A, row, dir, decision, opt.entryTf);
     if (!entry) return null;
     check(`${entry.tf} đã tạo cấu trúc ${word}`, entry.hasSt);
     check(`${entry.tf} cấu trúc hình thành trong nhịp điều chỉnh`, entry.after);
@@ -699,14 +700,122 @@ const AiIndicators = (function () {
     };
   }
 
+    const ratioOf = (s) => s.checklist.filter((x) => x.ok).length / s.checklist.length;
+  // a có tốt hơn b không: sẵn sàng > bước cao hơn > điểm/tỉ lệ đạt
+  const betterThan = (a, b) => {
+    if (!b) return true;
+    const ra = a.status === 'ready' ? 1 : 0;
+    const rb = b.status === 'ready' ? 1 : 0;
+    if (ra !== rb) return ra > rb;
+    if (a.phase !== b.phase) return a.phase > b.phase;
+    return ra ? a.score > b.score : ratioOf(a) > ratioOf(b);
+  };
+
+  // Mỗi khung entry được chấm RIÊNG, thử với từng khung quyết định: khung nào đạt trước thì ra setup trước.
+  function evaluateRowAll(A, row, dir, mode, price, px) {
+    const decTfs = [undefined].concat(row.decision, midFrames(row));
+    const perEntry = row.entry
+      .map((etf) => {
+        let best = null;
+        decTfs.forEach((dtf) => {
+          const s = evaluateRow(A, row, dir, mode, price, px, { entryTf: etf, decisionTf: dtf });
+          if (s && betterThan(s, best)) best = s;
+        });
+        return best;
+      })
+      .filter(Boolean);
+    const ready = perEntry.filter((s) => s.status === 'ready');
+    if (ready.length) return ready; // nhiều khung entry cùng đạt thì ra cả hai
+    return perEntry.sort((a, b) => (betterThan(a, b) ? -1 : 1)).slice(0, 1); // chưa khung nào đạt: giữ khung tiến xa nhất để theo dõi
+  }
+
+    // ===================== CẢNH BÁO ĐẢO CHIỀU SỚM / NHỊP HỒI LỚN (đọc cả khung nhỏ) =====================
+  const WARN_TFS = ['M5', 'M10', 'M15', 'M30', 'H1', 'H2', 'H4', 'H6', 'H8', 'H12', 'D1', 'D3', 'W1'];
+  const WARN_LABEL = ['khong', 'nhip_hoi_nho', 'nhip_hoi_trung', 'nhip_hoi_lon', 'dao_chieu_som'];
+  // trọng số theo khung: 1 = M5-M15, 2 = M30-H1, 3 = H2-H4, 4 = H6-H8, 5 = H12-D1, 6 = D3 trở lên
+  const warnWeight = (tf) =>
+    rank(tf) <= rank('M15') ? 1 : rank(tf) <= rank('H1') ? 2 : rank(tf) <= rank('H4') ? 3 : rank(tf) <= rank('H8') ? 4 : rank(tf) <= rank('D1') ? 5 : 6;
+
+  function earlyWarning(A, main, px) {
+    if (!main) return { main_trend: 'none', level: 0, label: WARN_LABEL[0], frames: [], reasons: [], zone: null };
+    const C = -main; // chiều hồi
+    const ordWant = C === 1 ? 'up' : 'down';
+    const frames = [];
+    WARN_TFS.forEach((tf) => {
+      if (!A[tf]) return;
+      const v = view(A, tf, C);
+      if (!v || !v.mom) return;
+      const structure = v.st.trend === 1;
+      const wave = structure && v.mom.above;
+      const early = !structure && v.mom.crossUpBarsAgo !== null && v.mom.crossUpBarsAgo <= 3;
+      const expanding = v.mom.lines === 'mo_rong_tang';
+      const ordinary = A[tf].ordTrend === ordWant;
+      if (structure || early || expanding || ordinary) {
+        frames.push({ tf, w: warnWeight(tf), structure, wave, early, rsi_expanding: expanding, ordinary });
+      }
+    });
+
+    // cấu trúc xu hướng chính bị phá gần đây ở khung lớn
+    const brokenMain = ['D1', 'D3', 'W1'].filter((tf) => {
+      const v = A[tf] && view(A, tf, main);
+      const ev = v && v.st.events[v.st.events.length - 1];
+      return ev && ev.type === 'broken_up' && v.i - ev.idx <= 10;
+    });
+
+    const has = (fn) => frames.some(fn);
+    let level = 0;
+    if (has((f) => f.w <= 2 && (f.wave || f.structure || f.ordinary))) level = 1;
+    if (has((f) => f.w === 3 && (f.wave || f.structure))) level = 2;
+    if (has((f) => f.w >= 4 && f.w <= 5 && (f.wave || f.structure || f.rsi_expanding))) level = 3;
+    if (has((f) => f.w === 6 && (f.wave || f.structure)) || (brokenMain.length && has((f) => f.w >= 4 && (f.wave || f.structure)))) level = 4;
+    const cascade = frames.filter((f) => f.structure && f.w >= 2 && f.w <= 3).length;
+    const lifted = cascade >= 3 && level > 0 && level < 3;
+    if (lifted) level += 1;
+
+    const reasons = [];
+    const top = frames.filter((f) => f.wave || f.structure).sort((a, b) => b.w - a.w || rank(b.tf) - rank(a.tf))[0];
+    if (top) reasons.push(`${top.tf} đã có ${top.wave ? 'sóng' : 'cấu trúc'} ngược xu hướng chính`);
+    const expTfs = frames.filter((f) => f.rsi_expanding && f.w >= 3).map((f) => f.tf);
+    if (expTfs.length) reasons.push(`RSI ${expTfs.join('/')} đang mở rộng theo chiều hồi`);
+    if (lifted) reasons.push('cấu trúc ngược xuất hiện liên tiếp ở nhiều khung M30-H4 (lan toả lên khung lớn)');
+    if (brokenMain.length) reasons.push(`cấu trúc xu hướng chính bị phá ở ${brokenMain.join('/')}`);
+    const ords = frames.filter((f) => f.ordinary && !f.structure).map((f) => f.tf);
+    if (ords.length) reasons.push(`cấu trúc thông thường đã theo chiều hồi ở ${ords.join('/')}`);
+
+    // vùng hồi dự kiến + mức đảo chiều, theo khung lớn nhất còn giữ xu hướng chính
+    let zone = null;
+    for (const tf of ['W1', 'D3', 'D1', 'H12']) {
+      const v = A[tf] && view(A, tf, main);
+      if (v && v.st.trend === 1 && v.swing) {
+        const d = v.swing.to - v.swing.from;
+        zone = {
+          tf,
+          current_retrace_pct: Number((v.swing.retrace * 100).toFixed(1)),
+          levels: Object.fromEntries([0.382, 0.5, 0.618].map((r) => [r, px((v.swing.to - r * d) * main)])),
+          reversal_level: px(v.st.key.price * main),
+        };
+        break;
+      }
+    }
+
+    return {
+      main_trend: main === 1 ? 'up' : 'down',
+      level,
+      label: WARN_LABEL[level],
+      broken_main: brokenMain,
+      frames: frames.map(({ w, ...f }) => f),
+      reasons,
+      zone,
+    };
+  }
+
   function evaluateSystem(A, kind, price, px) {
     const mode = MODES[kind] || UNIFIED_MODE;
     const all = [];
     mode.rows.forEach((id) => {
       const row = MAP.find((r) => r.id === id);
       [1, -1].forEach((dir) => {
-        const s = evaluateRow(A, row, dir, mode, price, px);
-        if (s) all.push(s);
+        evaluateRowAll(A, row, dir, mode, price, px).forEach((s) => all.push(s));
       });
     });
     const ready = [];
@@ -732,6 +841,7 @@ const AiIndicators = (function () {
     const opposite = a === 1 ? dns : a === -1 ? ups : [];
     return {
       anchor_tf: mode.anchor,
+      early_warning: earlyWarning(A, a || d, px),
       bias: labelOf(a),
       daily_tf: 'D1',
       daily_bias: labelOf(d),
