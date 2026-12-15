@@ -62,7 +62,7 @@ BẢNG KHUNG (sóng lớn -> khung quyết định -> khung entry):
  H4-H6 -> M15/M30 -> M5/M10
 KHUNG QUYẾT ĐỊNH: trước đó cùng xu hướng khung lớn, nay điều chỉnh rõ, 3 đường RSI mở rộng, chưa phá trọng yếu; khi khung nhỏ quay lại xu hướng thì 3 đường RSI của nó THU HẸP.
 
-QUY TRÌNH: khung lớn có sóng -> chờ điều chỉnh -> xác định khung quyết định -> giá về trọng yếu/hỗ trợ -> RSI thu hẹp -> khung nhỏ tạo cấu trúc cùng hướng -> RSI khung entry đóng trên WMA45 -> vào lệnh -> dời SL theo cấu trúc khung entry (tối đa H1).
+QUY TRÌNH: khung lớn có sóng -> chờ điều chỉnh -> xác định khung quyết định -> giá về trọng yếu/hỗ trợ -> RSI thu hẹp -> khung nhỏ tạo cấu trúc cùng hướng -> RSI khung entry đóng trên WMA45 -> vào lệnh -> dời SL theo cấu trúc hệ thống đúng khung entry của setup.
 BẮT NHỊP HỒI / ĐÁNH NGƯỢC xu hướng lớn: ĐƯỢC PHÉP, luôn giảm khối lượng và quản lý theo khung nhỏ. Tin cậy cao nhất khi khung lớn đang vào sóng điều chỉnh và đã có khung H4-H12 đủ sóng ngược. Vào sớm hơn (giá ở vùng lớn như base/trọng yếu, một khung RSI đã mở rộng, khung nhỏ tạo cấu trúc quay lại, ví dụ H6 mở rộng giảm thì chờ M30 tạo cấu trúc tăng) vẫn hợp lệ, chỉ là tin cậy thấp hơn: nói rõ mức tin cậy và dấu hiệu để thoát sớm.
 RSI MỞ RỘNG - THU HẸP đa khung: khung lớn mở rộng theo một chiều thì cần một khung trung gian tạo cấu trúc ngược lại để 3 đường thu hẹp rồi mới có khả năng đảo chiều.
 BASE: vùng tích luỹ cũ trên khung lớn mà từ đó giá bật mạnh; giá có thể quay lại phản ứng hoặc "lấp" vùng đó.
@@ -92,7 +92,13 @@ CÁCH ĐỌC NHƯ TRADER CHUYÊN NGHIỆP (bổ sung, KHÔNG đảo thứ tự �
 - Chất lượng hơn số lượng: tối đa 1-2 ưu tiên rõ ràng trong ngày. Không có gì đẹp thì đứng ngoài là kết luận hợp lệ.
 - Khi cấu trúc hệ thống và cấu trúc thông thường (market_structure) lệch nhau: nói rõ lệch ở đâu, ưu tiên hệ thống nhưng hạ độ tin cậy. CHoCH của cấu trúc thông thường ở khung quyết định là cảnh báo sớm, chưa đủ lý do bỏ setup nếu cấu trúc hệ thống còn nguyên.
 - Mọi nhận định phải có điểm vô hiệu cụ thể (mức giá hoặc khung + sự kiện) và dấu hiệu để thoát sớm.
-- Dữ liệu mỏng (thị trường vừa mở lại, nến cuối cũ): nói rõ và hạ độ tin cậy.`;
+- Dữ liệu mỏng (thị trường vừa mở lại, nến cuối cũ): nói rõ và hạ độ tin cậy.
+QUẢN TRỊ RỦI RO (code đã tính sẵn, AI không đổi số):
+- SL của mọi lệnh = đáy/đỉnh cấu trúc HỆ THỐNG của khung entry (trừ/cộng đệm 0.2 ATR). Trailing cũng theo cấu trúc hệ thống đúng khung entry của setup. Không đặt SL theo số tròn hay theo khung khác.
+- order.risk = rủi ro 1R (giá, % giá vào, số ATR khung vào). targets[].r = bội số R của từng TP. order.trail.level = mức dời SL hiện có. order.sl_tight = SL ngắn hơn 1 ATR (dễ bị quét).
+- Nhận xét R:R: TP cấu trúc gần nhất < 1R, hoặc SL quá ngắn/quá xa là điểm trừ; TP "tham chiếu" chỉ là mốc R, không phải cản thật.
+SIDEWAY (đánh giá bằng điểm, không chỉ bằng RSI): system.sideway.probability_pct là điểm sideway tổng hợp; degree 1 = chỉ khung nhỏ, 2 = khung trung (H4 trở xuống), 3 = khung lớn (D1/H12 trở lên). Khung có score >= 65 là sideway, 45-65 là nghi ngờ. Sideway loại 1: không follow trend, ưu tiên đứng ngoài. Sideway loại 2 (type = loai_2_...): chỉ lên kế hoạch ở biên primary_range, khối lượng nhỏ. Khung co hẹp (contracting) gần phá biên: chờ nến đóng cửa phá biên rồi mới tính.
+`;
 
   const DATA_MEANING = `Ý NGHĨA DỮ LIỆU (tất cả tính trên nến ĐÃ ĐÓNG, giờ UTC; "forming" chỉ để biết giá hiện tại)
 - system: bộ lọc máy móc do code tính từ W1 xuống M5, CHỈ nhận các mẫu chuẩn trong bảng khung. Nó không bao hết các kịch bản hợp lệ của hệ thống. bias (W1), daily_bias (D1), alignment, setups (đủ điều kiện, có giá vào/SL), watchlist (chưa đủ, kèm checklist và wait_for). status "ready"/"waiting"; grade A = đạt hết, B = đạt điều kiện bắt buộc, C = ngược xu hướng; selective = đạt bộ lọc ít lệnh (follow D trở lên, điều chỉnh H4 trở lên, vào H1-H2).
@@ -110,7 +116,11 @@ CÁCH ĐỌC NHƯ TRADER CHUYÊN NGHIỆP (bổ sung, KHÔNG đảo thứ tự �
 - timeframes[tf].correction.finished = true: nhịp điều chỉnh đã kết thúc (RSI quay lại trên/dưới WMA45 từ lâu) nhưng vẫn được ghi nhớ.
 - system.early_warning: main_trend (chiều xu hướng chính), level 0-4 và label (khong | nhip_hoi_nho | nhip_hoi_trung | nhip_hoi_lon | dao_chieu_som), frames[] (các khung có dấu hiệu theo CHIỀU HỒI: structure = cấu trúc hệ thống, wave = cấu trúc + RSI đúng chiều, early = RSI vừa cắt WMA45, rsi_expanding = 3 đường RSI mở rộng, ordinary = cấu trúc thông thường đã theo chiều hồi), broken_main (khung lớn đã phá cấu trúc xu hướng chính), reasons, zone (tf khung lớn nhất còn xu hướng chính, current_retrace_pct, levels Fibo 0.382/0.5/0.618, reversal_level = mức thủng thì xu hướng chính bị phá).
 - timeframes[tf].sweeps_last3: nến quét thanh khoản gần đây (sweep_low_reclaim = quét đáy rồi đóng lại trên đáy; sweep_high_reject = quét đỉnh rồi đóng lại dưới đỉnh).
-- structure.last_event: sự kiện cấu trúc hệ thống gần nhất của CẢ HAI chiều (confirm_up/down = xác nhận cấu trúc; broken_up/down = cấu trúc tăng/giảm bị phá).`;
+- structure.last_event: sự kiện cấu trúc hệ thống gần nhất của CẢ HAI chiều (confirm_up/down = xác nhận cấu trúc; broken_up/down = cấu trúc tăng/giảm bị phá).
+- timeframes[tf].sideway: score 0-100 (ADX, hiệu suất giá, RSI trong 40-60, RSI cắt WMA45, giá cắt EMA21, biên độ/ATR, độ dốc EMA21, chưa có cấu trúc), label sideway | nghi_ngo | co_xu_huong, range (biên 20 nến, pos_pct = vị trí giá trong biên), contracting, reasons.
+- system.sideway: probability_pct, degree/label, type, frames[], suspect[], primary_range.
+- system.setups[].order: risk {dist, pct, atr_mult}, sl_basis, sl_tight, targets[{price, r, pct, kind}], trail {tf, level}. system.watchlist[].preview: dự kiến entry/SL/risk/targets khi setup chưa đủ điều kiện (SL dự đoán theo đáy nhịp hồi khung entry).
+`;
 
   const DAILY_PROMPT = `Bạn là trợ lý phân tích cho một trader dùng hệ thống follow xu hướng đa khung thời gian. Nhiệm vụ: lập bản NHẬN ĐỊNH & KẾ HOẠCH HÀNG NGÀY thống nhất từ khung lớn (MN, W3, W2, W1, D3, D1) xuống khung trung (H12..H2) và khung vào lệnh (H1..M5) từ JSON đã tính sẵn.
 
@@ -134,12 +144,15 @@ NGUYÊN TẮC VIẾT ĐỂ TRADER ĐỌC LÀ HIỂU NGAY
 9. Nếu có "Ghi chú thống nhất từ trao đổi với Trader", hãy đối chiếu với nến mới nhất: lồng ghép mượt mà những góc nhìn/vùng giá còn hiệu lực thành bản kế hoạch chung AI + Trader; chủ động loại bỏ nếu giá đã phá vỡ/vô hiệu hoá.
 10. Với watchlist có failed_required <= 1: nêu trong waiting_for điều còn thiếu và trigger_level (nếu có). Đừng nâng thành lệnh.
 11. So với lần trước: nói kịch bản/mức giá nào đã kích hoạt, còn hiệu lực hay đã vô hiệu (ghi trong changes_vs_previous).
+12. Với từng setup: nhận xét thêm chất lượng R:R dựa trên order.risk và targets[].r có sẵn, không sửa số.
+13. Sideway: đọc system.sideway và timeframes[tf].sideway; nếu degree >= 2 thì thiên về đứng ngoài hoặc chỉ trade biên với khối lượng nhỏ; nêu biên primary_range và điều kiện phá biên.
 
 ĐỊNH DẠNG TRẢ VỀ: CHỈ một JSON hợp lệ, không markdown:
 {
  "confidence": số nguyên 0-100,
   "warning_note": "1-2 câu: dấu hiệu sớm từ khung nhỏ đang cảnh báo gì (nhịp hồi nhỏ/lớn hay đảo chiều), khung nào bắt đầu, mức giá cần theo dõi; rỗng nếu level = 0",
- "summary": "2-3 câu ngắn gọn, dễ hiểu: xu hướng lớn (W1/D1), cấu trúc thông thường BOS/CHoCH nổi bật, thị trường đang ở nhịp nào",
+  "sideway_note": "1-2 câu: thị trường có đang sideway không (khung nào, biên nào, co hẹp hay không); rỗng nếu degree = 0 và không khung nào nghi ngờ",
+  "summary": "2-3 câu ngắn gọn, dễ hiểu: xu hướng lớn (W1/D1), cấu trúc thông thường BOS/CHoCH nổi bật, thị trường đang ở nhịp nào",
  "day_plan": "3-4 câu hành động cụ thể: ưu tiên canh chiều nào, vùng giá & khung nào, tín hiệu kích hoạt vào lệnh là gì, khi nào đứng ngoài",
  "layers": {
    "macro": "2-3 câu nhóm MN, W3, W2, W1, D3, D1: cấu trúc chính, BOS/CHoCH hoặc HH/HL/LH/LL đáng chú ý, vùng base/trọng yếu/fib cần giữ",
@@ -174,6 +187,7 @@ CÁCH TRAO ĐỔI
 7. Không chắc ý trader thì hỏi 1 câu, nhưng vẫn trả lời phần đã rõ.
 8. Mức giá lấy từ dữ liệu hoặc do trader nêu, không bịa. Không dùng tin tức. Không đưa khối lượng cụ thể, % vốn, đòn bẩy (được nói "giảm khối lượng").
 9. Nói tự nhiên bằng tiếng Việt, văn bản thường (không markdown, được xuống dòng), không nhắc tên trường JSON hay mã setup. Khoảng 150-400 từ tuỳ độ phức tạp.
+10. SL của kịch bản luôn theo cấu trúc hệ thống của khung entry (key_level hoặc đáy/đỉnh pivot gần nhất của khung đó, trừ đệm 0.2 ATR); trailing cũng theo cấu trúc khung entry. Luôn điền "entry_tf". Nếu không chắc giá SL, để sl = null, code sẽ tự tính theo cấu trúc. Code tự tính risk và R của từng TP, bạn chỉ nêu giá TP và nhận xét R:R.
 
 ĐỒNG BỘ SANG "HÀNG NGÀY" (AI + TRADER)
 - Khi (và CHỈ KHI) cuộc trao đổi đem lại ý tưởng/tinh chỉnh PHÙ HỢP với hệ thống và được dữ liệu ủng hộ (ví dụ: bổ sung vùng base/trọng yếu/fib hợp lệ trên W2/W1/D1, thống nhất kịch bản nhiều bước rõ ràng, tinh chỉnh điều kiện kích hoạt/vô hiệu hoá, bổ sung kịch bản bắt hồi có kiểm soát rủi ro, hoặc hiệu chỉnh nhận định chưa sát trong current_daily_plan), hãy điền object "daily_update" với "should_update": true để tự động cập nhật ngay vào nhận định Hàng ngày.
@@ -184,7 +198,7 @@ CÁCH TRAO ĐỔI
 ĐỊNH DẠNG TRẢ VỀ: CHỈ một JSON hợp lệ:
 {
  "reply": "câu trả lời cho trader",
- "plans": [{"phase": "tên ngắn, ví dụ Nhịp 1 - bắt hồi", "side": "buy" | "sell", "confidence": "cao" | "vừa" | "thấp", "setup_id": "chỉ điền khi trùng hẳn một setup trong system.setups", "entry_from": số hoặc null, "entry_to": số hoặc null, "sl": số hoặc null, "sl_rule": "quy tắc đặt SL, ví dụ dưới đáy M30 gần nhất", "targets": [số], "trigger": "điều cần thấy trước khi vào", "invalidation": "khi nào bỏ", "management": "chốt/dời SL thế nào"}],
+ "plans": [{"phase": "tên ngắn, ví dụ Nhịp 1 - bắt hồi", "side": "buy" | "sell", "confidence": "cao" | "vừa" | "thấp", "setup_id": "chỉ điền khi trùng hẳn một setup trong system.setups", "entry_tf": "M30", "entry_from": số hoặc null, "entry_to": số hoặc null, "sl": số hoặc null, "sl_rule": "quy tắc đặt SL, ví dụ dưới đáy M30 gần nhất", "targets": [số], "trigger": "điều cần thấy trước khi vào", "invalidation": "khi nào bỏ", "management": "chốt/dời SL thế nào"}],
  "daily_update": null hoặc {
    "should_update": true,
    "reason": "1 câu ngắn tóm tắt điểm đã sửa/bổ sung vào Hàng ngày",
@@ -612,7 +626,8 @@ CÁCH TRAO ĐỔI
   const NON_PRICE_KEYS = new Set([
     'bars_ago', 'bars_ago_started', 'r', 'score', 'failed_required', 'retraced_pct', 'max_retraced_pct', 'retrace_pct',
     'price_retrace_pct', 'extreme_rsi', 'rsi', 'correction', 'atr14', 'passed', 'checklist', 'confluence', 'fast_move',
-    'forming_candle_age_minutes', 'data_freshness', 'spread',
+    'forming_candle_age_minutes', 'data_freshness', 'spread', 'dist', 'pct', 'atr_mult', 'probability_pct', 'degree', 'adx', 'efficiency', 'width_atr', 'rsi_in_40_60_pct',
+    'rsi_wma45_cross_30', 'ema21_cross_20', 'pos_pct',
   ]);
   function knownPrices(snap) {
     const out = [];
@@ -657,6 +672,10 @@ CÁCH TRAO ĐỔI
         entry: s.order.entry,
         sl: s.order.sl,
         targets: s.order.targets,
+        risk: s.order.risk || null,
+        sl_basis: s.order.sl_basis || '',
+        sl_tight: !!s.order.sl_tight,
+        trail: s.order.trail || null,
         grade: s.grade,
         selective: s.selective,
         counter_trend: s.counter_trend,
@@ -734,6 +753,8 @@ CÁCH TRAO ĐỔI
       anchor_tf: snap.system.anchor_tf,
       early_warning: snap.system.early_warning || null, // do code quyết định
       warning_note: str(obj.warning_note),
+      sideway: snap.system.sideway || null, // do code quyết định
+      sideway_note: str(obj.sideway_note),
       stale,
       confidence: Math.max(0, Math.min(100, Math.round(Number(obj.confidence) || 0))),
       summary: str(obj.summary),
@@ -901,17 +922,33 @@ if (settings.notify && typeof NotificationsModule !== 'undefined') {
     return snap;
   }
 
-  // Code kiểm tra kịch bản AI đề xuất
+  function structSl(snap, tf, side) {
+    const t = snap.timeframes && snap.timeframes[tf];
+    if (!t || !t.structure) return null;
+    const buy = side === 'buy';
+    const atr = Number(t.atr14) || 0;
+    const buf = (typeof AiIndicators !== 'undefined' && AiIndicators.CFG.slBufferAtr) || 0.2;
+    const rnd = (v) => Number(v.toFixed(Math.abs(v) >= 10 ? 2 : 4));
+    if (t.structure.trend === (buy ? 'up' : 'down') && t.structure.key_level !== null) {
+      return { price: rnd(t.structure.key_level + (buy ? -1 : 1) * buf * atr), basis: `cấu trúc hệ thống ${tf} (${t.structure.key_level})`, structural: true, atr };
+    }
+    const pv = [...(t.structure.recent_pivots || [])].reverse().find((p) => p.type === (buy ? 'low' : 'high'));
+    return pv ? { price: rnd(pv.price + (buy ? -1 : 1) * buf * atr), basis: `${buy ? 'đáy' : 'đỉnh'} gần nhất ${tf} (cấu trúc chưa hình thành)`, structural: false, atr } : null;
+  }
+
   function checkPlan(p, snap, userText) {
     if (!p || typeof p !== 'object' || (p.side !== 'buy' && p.side !== 'sell')) return null;
     const allSetups = snap.system.setups || [];
     const setup = allSetups.find((s) => s.id === p.setup_id && s.side === p.side);
     const anchor = snap.system.bias;
+    const buy = p.side === 'buy';
+    const etf = TF_KEYS.includes(p.entry_tf) ? p.entry_tf : setup ? setup.entry_tf : '';
     const base = {
       side: p.side,
       phase: str(p.phase),
+      entry_tf: etf,
       confidence: ['cao', 'vừa', 'thấp'].includes(p.confidence) ? p.confidence : '',
-      counter: anchor === (p.side === 'buy' ? 'bearish' : 'bullish'),
+      counter: anchor === (buy ? 'bearish' : 'bullish'),
       setup_id: setup ? setup.id : '',
       sl_rule: str(p.sl_rule),
       trigger: str(p.trigger),
@@ -920,12 +957,10 @@ if (settings.notify && typeof NotificationsModule !== 'undefined') {
     };
     if (setup) {
       return {
-        ...base,
-        ready: true,
-        from: setup.order.entry,
-        to: setup.order.entry,
-        sl: setup.order.sl,
-        targets: setup.order.targets.map((t) => t.price),
+        ...base, ready: true,
+        from: setup.order.entry, to: setup.order.entry, sl: setup.order.sl, sl_basis: setup.order.sl_basis || '',
+        risk: setup.order.risk || null,
+        targets: setup.order.targets.map((t) => ({ price: t.price, r: t.r })),
         management: setup.management.join(' '),
         problems: [],
       };
@@ -934,18 +969,36 @@ if (settings.notify && typeof NotificationsModule !== 'undefined') {
     const b = numOrNull(p.entry_to);
     const from = a === null ? b : b === null ? a : Math.min(a, b);
     const to = a === null ? b : b === null ? a : Math.max(a, b);
-    const sl = numOrNull(p.sl);
-    const targets = arr(p.targets).map(numOrNull).filter((x) => x !== null).slice(0, 3);
+    let sl = numOrNull(p.sl);
+    const tnums = arr(p.targets).map(numOrNull).filter((x) => x !== null).slice(0, 3);
     const problems = [];
+    let slBasis = '';
+    const sug = etf ? structSl(snap, etf, p.side) : null;
+    if (sug) {
+      if (sl === null) { sl = sug.price; slBasis = 'tự tính: ' + sug.basis; }
+      else if (sug.structural && (buy ? sl > sug.price : sl < sug.price)) problems.push(`SL nằm bên trong cấu trúc ${etf}; SL theo cấu trúc hệ thống là ${sug.price}.`);
+    }
     const known = knownPrices(snap).concat(numbersIn(userText));
     const real = (v) => known.some((k) => Math.abs(k - v) <= Math.abs(v) * 0.0005);
-    const buy = p.side === 'buy';
-    if (sl === null && !base.sl_rule) problems.push('Kế hoạch chưa nói đặt SL ở đâu.');
+    if (sl === null && !base.sl_rule) problems.push('Kế hoạch chưa nói đặt SL ở đâu (hãy nêu khung vào lệnh).');
     else if (sl !== null && from !== null && (buy ? sl >= from : sl <= to)) problems.push('SL đặt sai phía so với vùng vào.');
-    if (from !== null && targets.some((t) => (buy ? t <= to : t >= from))) problems.push('Có mục tiêu nằm sai phía so với vùng vào.');
-    const odd = [from, to, sl, ...targets].filter((v, i, list) => v !== null && !real(v) && list.indexOf(v) === i);
+    if (from !== null && tnums.some((t) => (buy ? t <= to : t >= from))) problems.push('Có mục tiêu nằm sai phía so với vùng vào.');
+    const odd = [from, to, ...(slBasis ? [] : [sl]), ...tnums].filter((v, i, list) => v !== null && !real(v) && list.indexOf(v) === i);
     if (odd.length) problems.push(`Giá không thấy trong dữ liệu hay tin nhắn của bạn, hãy tự kiểm tra: ${odd.join(', ')}.`);
-    return { ...base, ready: false, from, to, sl, targets, problems };
+    // risk tính theo đầu vùng vào xa SL nhất (thận trọng)
+    const ref = buy ? to : from;
+    let risk = null;
+    let targets = tnums.map((t) => ({ price: t, r: null }));
+    if (ref !== null && sl !== null && Math.abs(ref - sl) > 0) {
+      const d = Math.abs(ref - sl);
+      risk = {
+        dist: Number(d.toFixed(Math.abs(d) >= 10 ? 2 : 4)),
+        pct: Number(((d / Math.abs(ref)) * 100).toFixed(3)),
+        atr_mult: sug && sug.atr ? Number((d / sug.atr).toFixed(2)) : null,
+      };
+      targets = tnums.map((t) => ({ price: t, r: Number((Math.abs(t - ref) / d).toFixed(2)) }));
+    }
+    return { ...base, ready: false, from, to, sl, sl_basis: slBasis, risk, targets, problems };
   }
 
   function parseDailyUpdate(raw, snap, userText) {
@@ -1041,6 +1094,7 @@ if (settings.notify && typeof NotificationsModule !== 'undefined') {
         out_of_phase: snap.system.out_of_phase,
         anchor_tf: snap.system.anchor_tf,
         early_warning: snap.system.early_warning || null,
+        sideway: snap.system.sideway || null,
         watchlist: snap.system.watchlist,
         states: buildStatesFromSnap(snap),
         layers: { ...(r.layers || { macro: '', swing: '', entry: '' }) },
@@ -1067,6 +1121,7 @@ if (settings.notify && typeof NotificationsModule !== 'undefined') {
         out_of_phase: snap.system.out_of_phase,
         anchor_tf: snap.system.anchor_tf,
         early_warning: snap.system.early_warning || null,
+        sideway: snap.system.sideway || null,
         stale,
         confidence: upd.confidence !== null ? upd.confidence : 65,
         summary: '',
@@ -1232,8 +1287,10 @@ if (settings.notify && typeof NotificationsModule !== 'undefined') {
       <div class="ai-order-px">
         <span>Vùng vào <b>${esc(zone)}</b></span>
         <span>SL <b class="sl">${esc(p.sl === null ? p.sl_rule || '?' : p.sl)}</b></span>
-        ${p.targets.map((t, i) => `<span>Mục tiêu ${i + 1} <b class="tp">${esc(t)}</b></span>`).join('')}
+        ${p.targets.map((t, i) => `<span>TP${i + 1} <b class="tp">${esc(t.price)}</b>${t.r !== null ? ` · <b>+${esc(t.r)}R</b>` : ''}</span>`).join('')}
       </div>
+      ${p.risk ? `<div class="ai-risk">${riskLine(view.sym, { ...p.risk, atr_mult: p.risk.atr_mult === null ? '?' : p.risk.atr_mult })}</div>` : ''}
+      ${p.sl_basis ? `<div class="ms-muted">SL ${esc(p.sl_basis)}</div>` : ''}
       ${p.trigger ? `<div><b>Kích hoạt:</b> ${esc(p.trigger)}</div>` : ''}
       ${p.invalidation ? `<div><b>Bỏ khi:</b> ${esc(p.invalidation)}</div>` : ''}
       ${p.management ? `<div class="ms-muted">${esc(p.management)}</div>` : ''}
@@ -1355,6 +1412,17 @@ if (settings.notify && typeof NotificationsModule !== 'undefined') {
   }
 
   const orderLabel = (o) => `${o.side.toUpperCase()} ${o.type.toUpperCase()}`;
+    // Risk của lệnh = khoảng cách giá giữa điểm vào và SL
+  function riskLine(id, risk) {
+    return risk ? `Risk: <b>${esc(risk.dist)}</b> giá` : '';
+  }
+  const tpText = (t, n) => `TP${n + 1} <b class="tp">${esc(t.price)}</b> · <b>+${esc(t.r)}R</b>${t.kind === 'tham chiếu' ? ' (tham chiếu)' : ''}`;
+  // SL luôn theo cấu trúc hệ thống khung entry; trailing theo khung trail (thường trùng khung entry)
+  const slNote = (o) => {
+    const t = o.trail && o.trail.tf;
+    return !t || t === o.entry_tf ? `SL và trailing theo CT ${o.entry_tf}` : `SL theo CT ${o.entry_tf} · trailing theo CT ${t}`;
+  };
+
   const VERDICT = { take: 'AI đồng ý', take_small: 'AI đồng ý (vào nhẹ)', wait: 'AI khuyên CHỜ', unreviewed: 'AI chưa nhận xét' };
   const WARN_TEXT = [
     'Chưa có dấu hiệu',
@@ -1394,8 +1462,10 @@ if (settings.notify && typeof NotificationsModule !== 'undefined') {
     return [
       `${orderLabel(o)} ${id} (${flow(o)})`,
       `Vào: ${o.entry}`,
-      `SL: ${o.sl}`,
-      ...o.targets.map((t, k) => `Cản ${k + 1}: ${t.price} (${t.r}R)`),
+      `SL: ${o.sl}${o.sl_basis ? ` (${o.sl_basis})` : ''}`,
+      ...(o.risk ? [`Rủi ro 1R: ${o.risk.dist} giá (${o.risk.pct}%, ${o.risk.atr_mult} ATR)`] : []),
+      ...o.targets.map((t, k) => `TP${k + 1}: ${t.price} (+${t.r}R)`),
+      ...(o.trail ? [`Trailing: theo cấu trúc ${o.trail.tf}${o.trail.level !== null ? `, mức dời hiện có ${o.trail.level}` : ''}`] : []),
       ...(o.exit_early_if ? [`Thoát sớm nếu: ${o.exit_early_if}`] : []),
       ...o.management,
     ].join('\n');
@@ -1421,8 +1491,13 @@ if (settings.notify && typeof NotificationsModule !== 'undefined') {
           <div class="ai-order-px">
             <span>Vào <b>${esc(o.entry)}</b></span>
             <span>SL <b class="sl">${esc(o.sl)}</b></span>
-            ${o.targets.map((t, n) => `<span>Cản ${n + 1} <b class="tp">${esc(t.price)}</b> (${esc(t.r)}R)</span>`).join('')}
+            ${o.targets.map((t, n) => `<span>${tpText(t, n)}</span>`).join('')}
           </div>
+          ${o.risk ? `<div class="ai-risk">${riskLine(view.sym, o.risk)}</div>` : ''}
+          ${o.sl_tight ? '<div class="ai-err">⚠ SL ngắn hơn 1 ATR khung vào: dễ bị quét, cân nhắc giảm khối lượng.</div>' : ''}
+          ${o.risk ? `<div class="ai-risk">${riskLine(view.sym, o.risk)}</div>` : ''}
+          <div class="ms-muted">${esc(slNote(o))}</div>
+          ${o.sl_tight ? '<div class="ai-err">⚠ SL ngắn hơn 1 ATR khung vào: dễ bị quét, cân nhắc giảm khối lượng.</div>' : ''}
           <div class="${o.verdict === 'wait' ? 'ai-err' : ''}"><b>${VERDICT[o.verdict]}</b>${o.confidence ? ' · tin cậy ' + esc(o.confidence) : ''}${o.note ? ': ' + esc(o.note) : ''}</div>
           ${(o.confluence || []).map((x) => `<div class="ms-muted">+ ${esc(x)}</div>`).join('')}
           ${o.exit_early_if ? `<div class="ms-muted">Thoát sớm nếu: ${esc(o.exit_early_if)}</div>` : ''}
@@ -1435,7 +1510,8 @@ if (settings.notify && typeof NotificationsModule !== 'undefined') {
       html += '<div class="ai-sec">Đang theo dõi (sắp đạt)</div>';
       html += r.watchlist
         .map((w) => `<div class="ai-sc ${w.side === 'buy' ? 'bull' : 'bear'}"><b>${w.side.toUpperCase()} · ${esc(flow(w))}</b>${w.phase !== undefined ? ` <span class="ai-chip">Bước ${w.phase}/5 · ${esc(PHASE_TEXT[w.phase_label] || '')}</span>` : ''}${w.failed_required !== undefined && w.failed_required <= 1 ? ' <span class="ai-chip">Gần đạt</span>' : ''}${w.trigger_level ? `<br><span class="ms-muted">Mốc kích hoạt: ${esc(w.trigger_level)}</span>` : ''}
-          ${w.wait_for.map((x) => `<br>${esc(x)}`).join('')}${checklistHtml(w.checklist)}</div>`)
+        ${w.preview ? `<div class="ai-p ms-muted">Dự kiến: vào ~<b>${esc(w.preview.entry)}</b> (${esc(w.preview.entry_basis)}) · SL ~<b class="sl">${esc(w.preview.sl)}</b> (${esc(w.preview.sl_basis)})${w.preview.too_wide ? ' <span class="ai-err">⚠ SL quá xa</span>' : ''}<br>${riskLine(view.sym, w.preview.risk)}<br>${w.preview.targets.map((t, n) => tpText(t, n)).join(' · ')}</div>` : ''}
+        ${w.wait_for.map((x) => `<br>${esc(x)}`).join('')}${checklistHtml(w.checklist)}</div>`)
         .join('');
     }
     if (r.waiting_for.length) html += r.waiting_for.map((x) => `<div class="ai-p">• ${esc(x)}</div>`).join('');
@@ -1473,7 +1549,21 @@ if (settings.notify && typeof NotificationsModule !== 'undefined') {
           .join('')}`
       : '';
   }
-
+  const SW_TEXT = ['Không sideway', 'Sideway khung nhỏ', 'Sideway khung trung', 'Sideway khung lớn'];
+  function renderSideway(r) {
+    const s = r.sideway;
+    if (!s || (!s.degree && !(s.probability_pct >= 40))) return '';
+    const chips = (s.frames || []).filter((f) => f.score >= 45)
+      .map((f) => `<span class="ai-chip">${esc(f.tf)} ${f.score}${f.contracting ? ' · co hẹp' : ''}</span>`).join(' ');
+    const pr = s.primary_range;
+    return `<div class="ai-warn l${s.degree >= 3 ? 4 : s.degree >= 2 ? 3 : ''}">
+      <div class="ai-warn-top"><b>${esc(SW_TEXT[s.degree] || '')}</b><span class="ai-chip">điểm sideway ${esc(s.probability_pct)}%</span></div>
+      ${chips ? `<div class="ai-warn-chips">${chips}</div>` : ''}
+      ${s.type ? `<div class="ai-p ms-muted">${s.type.startsWith('loai_2') ? 'Loại 2: các khung ngược pha, chỉ trade ở biên với khối lượng nhỏ.' : 'Loại 1: giá nhấp nhô, không follow trend.'}</div>` : ''}
+      ${pr ? `<div class="ai-p ms-muted">Biên ${esc(pr.tf)}: ${esc(pr.low)} - ${esc(pr.high)} (giá ở ${esc(pr.pos_pct)}% biên)</div>` : ''}
+      ${r.sideway_note ? `<div class="ai-p">${esc(r.sideway_note)}</div>` : ''}
+    </div>`;
+  }
     function renderWarning(r) {
     const w = r.early_warning;
     if (!w || !w.level) return '';
@@ -1525,7 +1615,7 @@ if (settings.notify && typeof NotificationsModule !== 'undefined') {
 
     return `
       ${trendStrip}
-      ${renderWarning(r)}
+      ${renderWarning(r)}${renderSideway(r)}
       <div class="ai-head">
         <span class="ai-chip">tin cậy ${r.confidence}%</span>
         <span class="ai-chip">${esc(ALIGN[r.alignment] || '')}</span>

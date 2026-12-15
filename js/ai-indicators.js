@@ -37,6 +37,12 @@ const AiIndicators = (function () {
     slBufferAtr: 0.2,         // đệm SL sau đáy cấu trúc
     minSlAtr: 1.0,            // SL không hẹp hơn 1 ATR khung entry
     maxSlAtr: 4.0,            // SL rộng hơn 4 ATR = giá đã chạy quá xa
+    sidewayScore: 65,         // điểm sideway >= mức này = khung sideway
+    sidewayWatch: 45,         // >= mức này = nghi ngờ sideway
+    erLen: 20,                // số nến đo hiệu suất giá / biên độ
+    adxLen: 14,
+    trailCap: 'D1',           // trần khung dời SL (>= H4 nghĩa là luôn dời theo đúng khung entry)
+    trailCapCounter: 'H12',   // như trên, cho lệnh ngược xu hướng lớn
   };
   const MIN_CANDLES = 100; // RSI14 + WMA45 cần tối thiểu ~60 nến
 
@@ -143,6 +149,107 @@ const AiIndicators = (function () {
       else { a = (a * (len - 1) + tr) / len; out[i] = a; }
     }
     return out;
+  }
+
+    const clamp01 = (x) => Math.max(0, Math.min(1, x));
+
+  function adxCalc(c, len) {
+    if (c.length < len * 2 + 2) return null;
+    let trS = 0, pS = 0, mS = 0, pdi = 0, mdi = 0;
+    const dx = [];
+    for (let i = 1; i < c.length; i++) {
+      const up = c[i].high - c[i - 1].high;
+      const dn = c[i - 1].low - c[i].low;
+      const pdm = up > dn && up > 0 ? up : 0;
+      const mdm = dn > up && dn > 0 ? dn : 0;
+      const tr = Math.max(c[i].high - c[i].low, Math.abs(c[i].high - c[i - 1].close), Math.abs(c[i].low - c[i - 1].close));
+      if (i <= len) { trS += tr; pS += pdm; mS += mdm; }
+      else { trS += tr - trS / len; pS += pdm - pS / len; mS += mdm - mS / len; }
+      if (i >= len) {
+        pdi = trS ? (100 * pS) / trS : 0;
+        mdi = trS ? (100 * mS) / trS : 0;
+        dx.push(pdi + mdi ? (100 * Math.abs(pdi - mdi)) / (pdi + mdi) : 0);
+      }
+    }
+    if (dx.length < len) return null;
+    let adx = dx.slice(0, len).reduce((a, b) => a + b, 0) / len;
+    for (let k = len; k < dx.length; k++) adx = (adx * (len - 1) + dx[k]) / len;
+    return { adx, pdi, mdi };
+  }
+
+  // Các thành phần đo sideway (chưa gồm "cấu trúc", vì cần cả 2 chiều -> tính ở finishSideway)
+  function sidewayParts(c, e21, atr, rsi, w45) {
+    const i = c.length - 1;
+    const N = CFG.erLen;
+    if (i < N + 12 || !atr[i] || e21[i] === null) return null;
+    const a = atr[i];
+    let path = 0;
+    for (let k = i - N + 1; k <= i; k++) path += Math.abs(c[k].close - c[k - 1].close);
+    const er = path > 0 ? Math.abs(c[i].close - c[i - N].close) / path : 0;
+    const ax = adxCalc(c, CFG.adxLen);
+    let inside = 0, tot = 0, xW = 0;
+    for (let k = i - 29; k <= i; k++) {
+      if (k < 1 || rsi[k] === null || rsi[k - 1] === null || w45[k] === null || w45[k - 1] === null) continue;
+      tot++;
+      if (rsi[k] >= 40 && rsi[k] <= 60) inside++;
+      if ((rsi[k] - w45[k]) * (rsi[k - 1] - w45[k - 1]) < 0) xW++;
+    }
+    let xE = 0;
+    for (let k = i - N + 1; k <= i; k++) {
+      if (e21[k] === null || e21[k - 1] === null) continue;
+      if ((c[k].close - e21[k]) * (c[k - 1].close - e21[k - 1]) < 0) xE++;
+    }
+    let hi = -Infinity, lo = Infinity, hiA = -Infinity, loA = Infinity, hiB = -Infinity, loB = Infinity;
+    const half = Math.floor(N / 2);
+    for (let k = i - N + 1; k <= i; k++) {
+      hi = Math.max(hi, c[k].high); lo = Math.min(lo, c[k].low);
+      if (k <= i - half) { hiA = Math.max(hiA, c[k].high); loA = Math.min(loA, c[k].low); }
+      else { hiB = Math.max(hiB, c[k].high); loB = Math.min(loB, c[k].low); }
+    }
+    return {
+      er,
+      adx: ax ? ax.adx : null,
+      inBand: tot ? inside / tot : 0,
+      xW, xE,
+      widthAtr: (hi - lo) / a,
+      contracting: hiB - loB <= 0.7 * (hiA - loA),
+      slope: e21[i - 10] !== null ? Math.abs(e21[i] - e21[i - 10]) / a : null,
+      hi, lo,
+      posPct: hi > lo ? ((c[i].close - lo) / (hi - lo)) * 100 : 50,
+    };
+  }
+
+  function finishSideway(p, noStruct) {
+    if (!p) return null;
+    const parts = {
+      er: clamp01((0.4 - p.er) / 0.3),
+      adx: p.adx === null ? 0.5 : clamp01((25 - p.adx) / 10),
+      rsi_band: clamp01((p.inBand - 0.5) / 0.4),
+      rsi_cross: clamp01(p.xW / 4),
+      ema_cross: clamp01(p.xE / 4),
+      width: clamp01((9 - p.widthAtr) / 5),
+      slope: p.slope === null ? 0.5 : clamp01((1.5 - p.slope) / 1.2),
+      no_structure: noStruct ? 1 : 0,
+    };
+    const W = { er: 0.2, adx: 0.2, rsi_band: 0.15, rsi_cross: 0.1, ema_cross: 0.1, width: 0.1, slope: 0.05, no_structure: 0.1 };
+    let s = 0;
+    Object.keys(W).forEach((k) => { s += W[k] * parts[k]; });
+    const score = Math.round(s * 100);
+    const reasons = [];
+    if (parts.adx >= 0.7) reasons.push(`ADX ${p.adx.toFixed(0)} thấp: lực xu hướng yếu`);
+    if (parts.er >= 0.7) reasons.push(`giá đi vòng, hiệu suất ${p.er.toFixed(2)} (xu hướng thật > 0.4)`);
+    if (parts.rsi_band >= 0.7) reasons.push(`RSI ${Math.round(p.inBand * 100)}% thời gian trong 40-60`);
+    if (parts.rsi_cross >= 0.5) reasons.push(`RSI cắt WMA45 ${p.xW} lần/30 nến`);
+    if (parts.ema_cross >= 0.5) reasons.push(`giá đóng cửa cắt EMA21 ${p.xE} lần/${CFG.erLen} nến`);
+    if (parts.width >= 0.7) reasons.push(`biên độ chỉ ${p.widthAtr.toFixed(1)} ATR`);
+    if (noStruct) reasons.push('chưa có cấu trúc hệ thống ở cả hai chiều');
+    if (p.contracting && score >= CFG.sidewayWatch) reasons.push('biên độ đang co hẹp: chú ý nến phá biên');
+    return {
+      score,
+      label: score >= CFG.sidewayScore ? 'sideway' : score >= CFG.sidewayWatch ? 'nghi_ngo' : 'co_xu_huong',
+      adx: p.adx, er: p.er, inBand: p.inBand, xW: p.xW, xE: p.xE, widthAtr: p.widthAtr,
+      contracting: p.contracting, hi: p.hi, lo: p.lo, posPct: p.posPct, reasons,
+    };
   }
 
   // Giá đóng nến kế tiếp để RSI bằng mức `level`
@@ -379,7 +486,7 @@ const AiIndicators = (function () {
   }
 
   // ===================== PHÂN TÍCH 1 CHUỖI NẾN =====================
-  function analyze(closed) {
+  function analyze(closed, skipSw) {
     const closes = closed.map((x) => x.close);
     const e21 = ema(closes, CFG.ema);
     const atr = atrCalc(closed, CFG.atr);
@@ -395,6 +502,8 @@ const AiIndicators = (function () {
       swing: currentSwing(closed, st.pivots, atr),
       mom: momentum(rc.rsi, e9, w45),
       keyRsiPrice: priceAtRsi(CFG.rsiKey, closes[i], rc.avgGain, rc.avgLoss, CFG.rsi),
+      swParts: skipSw ? null : sidewayParts(closed, e21, atr, rc.rsi, w45),
+      sw: null,
     };
   }
 
@@ -402,10 +511,16 @@ const AiIndicators = (function () {
   const mirror = (c) => c.map((x) => ({ time: x.time, open: -x.open, high: -x.low, low: -x.high, close: -x.close, volume: x.volume }));
 
   function analyzeBoth(closed) {
-    return { up: analyze(closed), dn: analyze(mirror(closed)) };
+    const up = analyze(closed);
+    const dn = analyze(mirror(closed), true);
+    const noStruct = up.st.trend !== 1 && dn.st.trend !== 1;
+    up.sw = finishSideway(up.swParts, noStruct);
+    dn.sw = up.sw; // dùng giá thật nên 2 chiều giống nhau
+    return { up, dn };
   }
   const view = (A, tf, dir) => (A[tf] ? (dir === 1 ? A[tf].up : A[tf].dn) : null);
 
+  const isSideway = (v) => !!v && !!v.mom && (v.mom.sideway || (v.sw && v.sw.score >= CFG.sidewayScore));
   // Trạng thái sóng của 1 khung (mục II, III, XIII, XIV)
   function waveState(both) {
     const m = both.up.mom;
@@ -416,7 +531,7 @@ const AiIndicators = (function () {
       if (v.mom.above) return `song_${name}`;
       return `giu_cau_truc_${name}_momentum_yeu`;
     }
-    if (m.sideway) return 'sideway_trong_khung';
+    if (isSideway(both.up)) return 'sideway_trong_khung';
     if (both.up.mom.crossUpBarsAgo !== null && both.up.mom.crossUpBarsAgo <= 3) return 'vao_song_tang_som_chua_co_cau_truc';
     if (both.dn.mom.crossUpBarsAgo !== null && both.dn.mom.crossUpBarsAgo <= 3) return 'vao_song_giam_som_chua_co_cau_truc';
     return 'chua_co_cau_truc';
@@ -494,10 +609,38 @@ const AiIndicators = (function () {
     const score = (x) => (x.hasSt ? 4 : 0) + (x.after ? 2 : 0) + (x.rsiOk ? 1 : 0) + (x.ordOk ? 1.5 : 0);
     return opts.sort((a, b) => score(b) - score(a))[0] || null;
   }
+    function riskInfo(entryP, sl, atrV, px) {
+    const d = entryP - sl; // không gian đã lật: luôn dương
+    return { dist: px(d), pct: Number(((d / Math.abs(entryP)) * 100).toFixed(3)), atr_mult: Number((d / atrV).toFixed(2)) };
+  }
 
-  const MANAGE_DOWN = { H1: ['M30', 'M10-M15'], M30: ['M15', 'M5-M10'], M15: ['M10', 'M5'], M10: ['M5', 'M5'] };
+  // TP: cấu trúc trước (tối đa 3), thiếu thì bù mốc tham chiếu 2R/3R. Mỗi TP kèm R và %.
+  function calcTargets(entryP, risk, e, decision, trend, dir, px) {
+    const out = [];
+    [decision && decision.v, trend.v]
+      .filter(Boolean)
+      .flatMap((v) => v.st.pivots.filter((p) => p.high && p.price > entryP).map((p) => p.price))
+      .concat(trend.v.swing && trend.v.swing.to > entryP ? [trend.v.swing.to] : [])
+      .sort((a, b) => a - b)
+      .forEach((t) => {
+        if (out.length < 3 && !out.some((x) => Math.abs(x.raw - t) < e.atr)) out.push({ raw: t, kind: 'cấu trúc' });
+      });
+    [2, 3].forEach((r) => {
+      const t = entryP + r * risk;
+      if (out.length < 3 && !out.some((x) => Math.abs(x.raw - t) < e.atr)) out.push({ raw: t, kind: 'tham chiếu' });
+    });
+    return out
+      .sort((a, b) => a.raw - b.raw)
+      .map((x) => ({
+        price: px(x.raw * dir),
+        r: Number(((x.raw - entryP) / risk).toFixed(2)),
+        pct: Number((((x.raw - entryP) / Math.abs(entryP)) * 100).toFixed(2)),
+        kind: x.kind,
+      }));
+  }
+  const MANAGE_DOWN = { H4: ['H2', 'H1'], H2: ['H1', 'M30'], H1: ['M30', 'M10-M15'], M30: ['M15', 'M5-M10'], M15: ['M10', 'M5'], M10: ['M5', 'M5'] };
 
-  function evaluateRow(A, row, dir, mode, price, px, opt = {}) {
+function evaluateRow(A, row, dir, mode, price, px, opt = {}) {
     const trendOpts = row.trend
       .map((tf) => ({ tf, v: view(A, tf, dir) }))
       .filter((x) => x.v && x.v.mom && x.v.st.trend === 1)
@@ -521,13 +664,13 @@ const AiIndicators = (function () {
 
     check(`${trend.tf} giữ cấu trúc ${word}`, true);
     check(`${trend.tf} chưa phá vùng trọng yếu RSI ${dir === 1 ? 40 : 60}`, trend.v.mom.rsi >= CFG.rsiKey - CFG.rsiKeyTol);
-    check(`${trend.tf} không sideway`, !trend.v.mom.sideway);
+    check(`${trend.tf} không sideway (điểm ${trend.v.sw ? trend.v.sw.score : '?'})`, !isSideway(trend.v));
     // Lệnh thuận: RSI khung lớn có thể đã quay ngược khi đang hồi (chỉ là thông tin, phụ). Lệnh đánh ngược: bắt buộc đủ sóng.
     check(`${trend.tf} RSI ${dir === 1 ? 'trên' : 'dưới'} WMA45 (đủ sóng ${word})`, trend.v.mom.above, counter);
 
     if (counter) {
       check(`Đánh ngược: ${anchorTf} đang vào sóng điều chỉnh`, anchorOpp.mom && anchorOpp.mom.correction && !anchorOpp.mom.correction.finished);
-      check(`Đánh ngược: ${anchorTf} không sideway`, anchorOpp.mom && !anchorOpp.mom.sideway);
+      check(`Đánh ngược: ${anchorTf} không sideway`, anchorOpp.mom && !isSideway(anchorOpp));
     } else if (anchor) {
       // phá trọng yếu mà chưa có cấu trúc mới -> ngừng follow (mục XVIII)
       const lastEv = anchor.st.events[anchor.st.events.length - 1];
@@ -555,17 +698,18 @@ const AiIndicators = (function () {
     check(`${entry.tf} đã tạo cấu trúc ${word}`, entry.hasSt);
     check(`${entry.tf} cấu trúc hình thành trong nhịp điều chỉnh`, entry.after);
     check(`${entry.tf} RSI đóng nến ${dir === 1 ? 'trên' : 'dưới'} WMA45`, entry.rsiOk);
+    check(`${entry.tf} không sideway (điểm ${entry.v.sw ? entry.v.sw.score : '?'})`, !isSideway(entry.v), false);
 
-    // ---------- Giá vào / SL (tính trong không gian đã lật) ----------
+    // ---------- Giá vào / SL theo CẤU TRÚC HỆ THỐNG khung entry (không nới SL ra ngoài cấu trúc) ----------
     const P = price * dir;
     const e = entry.v;
     let plan = null;
     if (entry.hasSt && P > e.st.key.price) {
       const structSl = e.st.key.price - CFG.slBufferAtr * e.atr;
-      const make = (type, at) => {
-        const sl = Math.min(structSl, at - CFG.minSlAtr * e.atr);
-        return at - sl <= CFG.maxSlAtr * e.atr ? { type, entry: at, sl } : null;
-      };
+      const make = (type, at) =>
+        at > structSl && at - structSl <= CFG.maxSlAtr * e.atr
+          ? { type, entry: at, sl: structSl, tight: at - structSl < CFG.minSlAtr * e.atr }
+          : null;
       plan = make('market', P);
       if (!plan) {
         const b = lastBroken(e, P);
@@ -574,27 +718,27 @@ const AiIndicators = (function () {
       check(`${entry.tf} giá chưa chạy quá xa đáy/đỉnh cấu trúc`, plan);
     }
 
-    const targets = [];
+    let targets = [];
+    let risk = null;
     if (plan) {
-      const risk = plan.entry - plan.sl;
-      [decision && decision.v, trend.v]
-        .filter(Boolean)
-        .flatMap((v) => v.st.pivots.filter((p) => p.high && p.price > plan.entry).map((p) => p.price))
-        .concat(trend.v.swing && trend.v.swing.to > plan.entry ? [trend.v.swing.to] : [])
-        .sort((a, b) => a - b)
-        .forEach((t) => {
-          if (targets.length < 2 && !targets.some((x) => Math.abs(x.raw - t) < e.atr)) {
-            targets.push({ raw: t, price: px(t * dir), r: Number(((t - plan.entry) / risk).toFixed(2)) });
-          }
-        });
-      if (targets.length) check('Cản gần nhất còn cách >= 1R', targets[0].r >= 1, false);
+      risk = riskInfo(plan.entry, plan.sl, e.atr, px);
+      targets = calcTargets(plan.entry, plan.entry - plan.sl, e, decision, trend, dir, px);
+      const st1 = targets.find((t) => t.kind === 'cấu trúc');
+      if (st1) check('Cản cấu trúc gần nhất còn cách >= 1R', st1.r >= 1, false);
     }
 
     const ready = !!plan && checks.every((x) => x.ok || !x.required);
-    // dời SL: theo khung entry, tối đa H1 (đánh ngược: tối đa M15)
-    const cap = counter ? 'M15' : 'H1';
+    // dời SL theo cấu trúc đúng khung entry (trần xem CFG.trailCap)
+    const cap = counter ? CFG.trailCapCounter : CFG.trailCap;
     const trail = rank(entry.tf) > rank(cap) ? cap : entry.tf;
     const down = MANAGE_DOWN[trail];
+    // mức dời SL kế tiếp = đáy cấu trúc hệ thống hiện tại của khung trailing (chỉ khi cao hơn SL đang có)
+    const tv = view(A, trail, dir);
+    let trailLevel = null;
+    if (plan && tv && tv.st.trend === 1) {
+      const lvl = tv.st.key.price - CFG.slBufferAtr * tv.atr;
+      if (lvl > plan.sl) trailLevel = px(lvl * dir);
+    }
     const brokenPivot = e.st.pivots.filter((p) => p.high).slice(-1)[0];
     // ---- Tiến trình từng bước: 0 mất điều kiện | 1 chờ hồi | 2 đang hồi | 3 đã về vùng | 4 theo dõi sát | 5 sẵn sàng ----
     const dCorr = decision && decision.v.mom.correction;
@@ -602,7 +746,8 @@ const AiIndicators = (function () {
     const lvl = lastLow ? px(lastLow.price * dir) : null;
     const hiWord = dir === 1 ? 'đáy cao hơn' : 'đỉnh thấp hơn';
     const closeWord = dir === 1 ? 'trên' : 'dưới';
-    const trendBad = trend.v.mom.rsi < CFG.rsiKey - CFG.rsiKeyTol || trend.v.mom.sideway;
+    const extWord = dir === 1 ? 'đáy' : 'đỉnh';
+    const trendBad = trend.v.mom.rsi < CFG.rsiKey - CFG.rsiKeyTol || isSideway(trend.v);
     const mids = midFrames(row);
     let phase;
     let phaseLabel;
@@ -640,6 +785,32 @@ const AiIndicators = (function () {
       nextStep = null;
     }
     const waitFor = nextStep && !ready ? [nextStep] : [];
+
+    // Dự kiến vào/SL/TP cho setup chưa đủ điều kiện (SL dự đoán theo cấu trúc khung entry)
+    let preview = null;
+    if (!ready && phase > 0) {
+      const sinceT = dCorr ? decision.v.c[dCorr.start].time : e.c[Math.max(0, e.i - 30)].time;
+      let swLow = null;
+      for (let k = e.i; k >= 0 && e.c[k].time >= sinceT; k--) if (swLow === null || e.c[k].low < swLow) swLow = e.c[k].low;
+      const base = entry.hasSt ? e.st.key.price : swLow;
+      if (base !== null) {
+        const pSl = base - CFG.slBufferAtr * e.atr;
+        const pEntry = !entry.hasSt && brokenPivot && brokenPivot.price > P ? brokenPivot.price : P;
+        if (pEntry > pSl) {
+          preview = {
+            entry: px(pEntry * dir),
+            entry_basis: !entry.hasSt && brokenPivot && brokenPivot.price > P ? `giá đóng cửa vượt ${px(brokenPivot.price * dir)}` : 'giá hiện tại',
+            sl: px(pSl * dir),
+            sl_basis: entry.hasSt
+              ? `${extWord} cấu trúc hệ thống ${entry.tf}`
+              : `dự đoán: ${extWord} nhịp hồi ${entry.tf}`,
+            risk: riskInfo(pEntry, pSl, e.atr, px),
+            targets: calcTargets(pEntry, pEntry - pSl, e, decision, trend, dir, px),
+            too_wide: pEntry - pSl > CFG.maxSlAtr * e.atr,
+          };
+        }
+      }
+    }
 
         // Hội tụ: càng nhiều yếu tố cùng chỉ một vùng càng tin cậy (dùng để AI cân nhắc "take" hay "take_small")
     const dk = decision && decision.v.mom.correction;
@@ -679,10 +850,15 @@ const AiIndicators = (function () {
             type: plan.type,
             entry: px(plan.entry * dir),
             sl: px(plan.sl * dir),
+            sl_basis: `CT ${entry.tf}`,
+            sl_tight: plan.tight,
+            risk,
             structure_level: px(e.st.key.price * dir),
-            targets: targets.map(({ price: p, r }) => ({ price: p, r })),
+            targets,
+            trail: { tf: trail, level: trailLevel },
           }
         : null,
+      preview,
       management: ready
         ? [
             `Dời SL theo cấu trúc ${trail}; thấy ${trail} suy yếu thì đóng.`,
@@ -700,7 +876,7 @@ const AiIndicators = (function () {
     };
   }
 
-    const ratioOf = (s) => s.checklist.filter((x) => x.ok).length / s.checklist.length;
+  const ratioOf = (s) => s.checklist.filter((x) => x.ok).length / s.checklist.length;
   // a có tốt hơn b không: sẵn sàng > bước cao hơn > điểm/tỉ lệ đạt
   const betterThan = (a, b) => {
     if (!b) return true;
@@ -809,6 +985,39 @@ const AiIndicators = (function () {
     };
   }
 
+    const SW_TFS = ['W1', 'D3', 'D1', 'H12', 'H8', 'H6', 'H4', 'H2', 'H1', 'M30', 'M15'];
+  const SW_WEIGHT = { W1: 2, D3: 2, D1: 3, H12: 3, H8: 2, H6: 2, H4: 2, H2: 1.5, H1: 1.5, M30: 1, M15: 1 };
+  const SW_DEGREE = ['khong_sideway', 'sideway_khung_nho', 'sideway_khung_trung', 'sideway_khung_lon'];
+
+  function marketSideway(A, px, conflicting) {
+    const frames = SW_TFS.filter((tf) => A[tf] && A[tf].up.sw).map((tf) => {
+      const s = A[tf].up.sw;
+      return {
+        tf, score: s.score, label: s.label, adx: f1(s.adx), contracting: s.contracting,
+        range: { high: px(s.hi), low: px(s.lo), pos_pct: f1(s.posPct) },
+      };
+    });
+    const hot = frames.filter((f) => f.label === 'sideway');
+    const big = hot.filter((f) => rank(f.tf) >= rank('H4'));
+    const mid = hot.filter((f) => rank(f.tf) >= rank('H1') && rank(f.tf) < rank('H4'));
+    let degree = 0;
+    if (hot.length) degree = 1;
+    if (mid.length >= 2 || big.length) degree = 2;
+    if (big.length >= 2 || big.some((f) => rank(f.tf) >= rank('D1'))) degree = 3;
+    let wsum = 0, wtot = 0;
+    frames.forEach((f) => { wsum += f.score * SW_WEIGHT[f.tf]; wtot += SW_WEIGHT[f.tf]; });
+    const primary = [...hot].sort((a, b) => rank(b.tf) - rank(a.tf))[0] || null;
+    return {
+      probability_pct: wtot ? Math.round(wsum / wtot) : null, // điểm sideway tổng hợp (D1/H12 nặng nhất)
+      degree,
+      label: SW_DEGREE[degree],
+      type: degree === 0 ? null : conflicting ? 'loai_2_nghi_ngo_cac_khung_nguoc_pha' : 'loai_1_gia_nhap_nhang',
+      frames,
+      suspect: frames.filter((f) => f.label === 'nghi_ngo' && rank(f.tf) >= rank('H1')).map((f) => f.tf),
+      primary_range: primary ? { tf: primary.tf, ...primary.range } : null,
+    };
+  }
+
   function evaluateSystem(A, kind, price, px) {
     const mode = MODES[kind] || UNIFIED_MODE;
     const all = [];
@@ -849,6 +1058,7 @@ const AiIndicators = (function () {
       out_of_phase: opposite.length ? `${mode.anchor} ${a === 1 ? 'tăng' : 'giảm'} nhưng ${opposite.join(', ')} ngược pha` : null,
       setups: ready,
       watchlist: watch,
+      sideway: marketSideway(A, px, !!(ups.length && dns.length)),
     };
   }
 
@@ -1016,7 +1226,7 @@ const AiIndicators = (function () {
     const side = trend === -1 ? both.dn : both.up;
     const sign = trend === -1 ? -1 : 1;
     const corr = side.mom && side.mom.correction;
-    lastEvent = lastStructEvent(both);
+    const lastEvent = lastStructEvent(both);
     const sw = side.swing;
     const candle = (c) => ({ time: iso(c.time), o: px(c.open), h: px(c.high), l: px(c.low), c: px(c.close) });
 
@@ -1059,6 +1269,21 @@ const AiIndicators = (function () {
         : null,
       rsi: m
         ? { value: f1(m.rsi), ema9: f1(m.ema9), wma45: f1(m.wma45), spread: f1(m.spread), vs_wma45: m.above ? 'above' : 'below', three_lines: m.lines, sideway_40_60: m.sideway }
+        : null,
+      sideway: both.up.sw
+        ? {
+            score: both.up.sw.score,
+            label: both.up.sw.label,
+            adx: f1(both.up.sw.adx),
+            efficiency: Number(both.up.sw.er.toFixed(2)),
+            rsi_in_40_60_pct: Math.round(both.up.sw.inBand * 100),
+            rsi_wma45_cross_30: both.up.sw.xW,
+            ema21_cross_20: both.up.sw.xE,
+            width_atr: f1(both.up.sw.widthAtr),
+            contracting: both.up.sw.contracting,
+            range: { high: px(both.up.sw.hi), low: px(both.up.sw.lo), pos_pct: f1(both.up.sw.posPct) },
+            reasons: both.up.sw.reasons,
+          }
         : null,
       correction: corr
         ? {
