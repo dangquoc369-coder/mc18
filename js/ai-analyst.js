@@ -94,7 +94,7 @@ CÁCH ĐỌC NHƯ TRADER CHUYÊN NGHIỆP (bổ sung, KHÔNG đảo thứ tự �
 - Mọi nhận định phải có điểm vô hiệu cụ thể (mức giá hoặc khung + sự kiện) và dấu hiệu để thoát sớm.
 - Dữ liệu mỏng (thị trường vừa mở lại, nến cuối cũ): nói rõ và hạ độ tin cậy.
 QUẢN TRỊ RỦI RO (code đã tính sẵn, AI không đổi số):
-- SL của mọi lệnh = đáy/đỉnh cấu trúc HỆ THỐNG của khung entry (trừ/cộng đệm 0.2 ATR). Trailing cũng theo cấu trúc hệ thống đúng khung entry của setup. Không đặt SL theo số tròn hay theo khung khác.
+- SL của mọi lệnh = đáy/đỉnh cấu trúc HỆ THỐNG GẦN NHẤT của khung entry (trừ/cộng đệm 0.2 ATR). Trailing cũng theo cấu trúc hệ thống đúng khung entry của setup. Không đặt SL theo số tròn hay theo khung khác.
 - order.risk = rủi ro 1R (giá, % giá vào, số ATR khung vào). targets[].r = bội số R của từng TP. order.trail.level = mức dời SL hiện có. order.sl_tight = SL ngắn hơn 1 ATR (dễ bị quét).
 - Nhận xét R:R: TP cấu trúc gần nhất < 1R, hoặc SL quá ngắn/quá xa là điểm trừ; TP "tham chiếu" chỉ là mốc R, không phải cản thật.
 SIDEWAY (đánh giá bằng điểm, không chỉ bằng RSI): system.sideway.probability_pct là điểm sideway tổng hợp; degree 1 = chỉ khung nhỏ, 2 = khung trung (H4 trở xuống), 3 = khung lớn (D1/H12 trở lên). Khung có score >= 65 là sideway, 45-65 là nghi ngờ. Sideway loại 1: không follow trend, ưu tiên đứng ngoài. Sideway loại 2 (type = loai_2_...): chỉ lên kế hoạch ở biên primary_range, khối lượng nhỏ. Khung co hẹp (contracting) gần phá biên: chờ nến đóng cửa phá biên rồi mới tính.
@@ -141,7 +141,7 @@ NGUYÊN TẮC VIẾT ĐỂ TRADER ĐỌC LÀ HIỂU NGAY
 6. Chỉ dùng số trong JSON (hoặc mức giá đã được trader xác nhận trong ghi chú nếu còn hiệu lực trên nến). Không dùng tin tức hay kiến thức ngoài.
 7. data_freshness.forming_candle_age_minutes > ${STALE_MIN}: thị trường có thể đóng cửa, nói rõ. Khung có "error" là thiếu nến: nói rõ, không suy đoán.
 8. Mục "scenarios" được suy luận linh hoạt như trader tuỳ ý: nhiều bước (hồi rồi tiếp diễn), vùng fib/base, bắt nhịp hồi ngược xu hướng lớn kèm mức tin cậy. Đây là kịch bản chờ, không phải lệnh.
-9. Nếu có "Ghi chú thống nhất từ trao đổi với Trader", hãy đối chiếu với nến mới nhất: lồng ghép mượt mà những góc nhìn/vùng giá còn hiệu lực thành bản kế hoạch chung AI + Trader; chủ động loại bỏ nếu giá đã phá vỡ/vô hiệu hoá.
+9. Nếu có "Ghi chú thống nhất từ trao đổi với Trader", hãy đối chiếu với nến mới nhất: lồng ghép mượt mà những góc nhìn/vùng giá còn hiệu lực thành bản kế hoạch chung AI + Trader; chủ động loại bỏ nếu giá đã phá vỡ/vô hiệu hoá. Hoà vào văn bản thành một nhận định duy nhất, không nhắc "ghi chú", "trader", "trao đổi"
 10. Với watchlist có failed_required <= 1: nêu trong waiting_for điều còn thiếu và trigger_level (nếu có). Đừng nâng thành lệnh.
 11. So với lần trước: nói kịch bản/mức giá nào đã kích hoạt, còn hiệu lực hay đã vô hiệu (ghi trong changes_vs_previous).
 12. Với từng setup: nhận xét thêm chất lượng R:R dựa trên order.risk và targets[].r có sẵn, không sửa số.
@@ -194,6 +194,7 @@ CÁCH TRAO ĐỔI
 - KHÔNG cập nhật (đặt "daily_update": null) nếu: trader chỉ hỏi giải thích/kiến thức, ý tưởng của trader sai cấu trúc/trái dữ liệu và bị bác bỏ, hoặc không có nội dung mới cần sửa so với current_daily_plan.
 - Trong "daily_update", viết mạch lạc, dễ hiểu như một bản kế hoạch Hàng ngày hoàn chỉnh (kết hợp góc nhìn hệ thống của AI và phần hợp lý của trader), để null ở các trường không cần thay đổi (riêng trường hợp current_daily_plan đang null thì cần điền đủ summary, day_plan, layers và các mục liên quan).
 - "collab_note": 1 câu súc tích ghi nhớ điểm thống nhất quan trọng nhất giữa AI và trader để các lần cập nhật Hàng ngày sau tiếp tục kế thừa chừng nào giá chưa vô hiệu hoá.
+- Viết các trường của daily_update bằng MỘT giọng văn chuyên nghiệp, khách quan như chính bản Hàng ngày: không viết "trader nói", "theo trao đổi", "AI và trader". Hợp nhất ý đã xác nhận vào đúng chỗ của nó thay vì thêm đoạn mới, không lặp điều current_daily_plan đã có, giữ độ dài tương đương. "reason" tối đa 12 từ, như nhật ký chỉnh sửa.
 
 ĐỊNH DẠNG TRẢ VỀ: CHỈ một JSON hợp lệ:
 {
@@ -226,6 +227,7 @@ CÁCH TRAO ĐỔI
   const esc = (v) =>
     String(v === null || v === undefined ? '' : v)
       .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const mark = (r, k) => (r.touched && r.touched.includes(k) ? ' <span class="ai-edit-tag">✎ cập nhật</span>' : '');
   const ic = (name) => {
     try { return typeof iconHTML === 'function' ? iconHTML(name) : ''; } catch (e) { return ''; }
   };
@@ -930,7 +932,8 @@ if (settings.notify && typeof NotificationsModule !== 'undefined') {
     const buf = (typeof AiIndicators !== 'undefined' && AiIndicators.CFG.slBufferAtr) || 0.2;
     const rnd = (v) => Number(v.toFixed(Math.abs(v) >= 10 ? 2 : 4));
     if (t.structure.trend === (buy ? 'up' : 'down') && t.structure.key_level !== null) {
-      return { price: rnd(t.structure.key_level + (buy ? -1 : 1) * buf * atr), basis: `cấu trúc hệ thống ${tf} (${t.structure.key_level})`, structural: true, atr };
+      const lvl = t.structure.sl_level != null ? t.structure.sl_level : t.structure.key_level;
+      return { price: rnd(lvl + (buy ? -1 : 1) * buf * atr), basis: `cấu trúc hệ thống ${tf} gần nhất (${lvl})`, structural: true, atr };
     }
     const pv = [...(t.structure.recent_pivots || [])].reverse().find((p) => p.type === (buy ? 'low' : 'high'));
     return pv ? { price: rnd(pv.price + (buy ? -1 : 1) * buf * atr), basis: `${buy ? 'đáy' : 'đỉnh'} gần nhất ${tf} (cấu trúc chưa hình thành)`, structural: false, atr } : null;
@@ -975,7 +978,7 @@ if (settings.notify && typeof NotificationsModule !== 'undefined') {
     let slBasis = '';
     const sug = etf ? structSl(snap, etf, p.side) : null;
     if (sug) {
-      if (sl === null) { sl = sug.price; slBasis = 'tự tính: ' + sug.basis; }
+      if (sl === null) { sl = sug.price; slBasis = 'tự tính'; }
       else if (sug.structural && (buy ? sl > sug.price : sl < sug.price)) problems.push(`SL nằm bên trong cấu trúc ${etf}; SL theo cấu trúc hệ thống là ${sug.price}.`);
     }
     const known = knownPrices(snap).concat(numbersIn(userText));
@@ -1067,7 +1070,7 @@ if (settings.notify && typeof NotificationsModule !== 'undefined') {
     return states;
   }
 
-  function applyDailyUpdate(id, upd, snap, plans) {
+function applyDailyUpdate(id, upd, snap, plans) {
     if (!upd || !upd.should_update || !snap) return '';
     const list = history[id] || [];
     const prev = list[0] || null;
@@ -1122,6 +1125,7 @@ if (settings.notify && typeof NotificationsModule !== 'undefined') {
         anchor_tf: snap.system.anchor_tf,
         early_warning: snap.system.early_warning || null,
         sideway: snap.system.sideway || null,
+        sideway_note: '',
         stale,
         confidence: upd.confidence !== null ? upd.confidence : 65,
         summary: '',
@@ -1160,10 +1164,20 @@ if (settings.notify && typeof NotificationsModule !== 'undefined') {
     }
     if (upd.scenarios && upd.scenarios.length) nextResult.scenarios = upd.scenarios;
     if (upd.risks && upd.risks.length) nextResult.risks = upd.risks;
-    nextResult.changes_vs_previous = `Tinh chỉnh từ trao đổi (AI + Trader): ${upd.reason}`;
+    nextResult.changes_vs_previous = `Tinh chỉnh: ${upd.reason}`;
 
     const now = Date.now();
     const today = vnDate(now);
+    const touchedNow = [];
+    if (upd.summary) touchedNow.push('summary');
+    if (upd.day_plan) touchedNow.push('day_plan');
+    if (upd.layers || upd.timeframes) touchedNow.push('layers');
+    if (upd.key_levels) touchedNow.push('key_levels');
+    if (upd.scenarios && upd.scenarios.length) touchedNow.push('scenarios');
+    if (upd.risks && upd.risks.length) touchedNow.push('risks');
+    if (agreedSetups.size || (upd.waiting_for && upd.waiting_for.length)) touchedNow.push('orders');
+    const sameEntry = prev && vnDate(prev.at) === today && prev.source === 'ai+human';
+    nextResult.touched = [...new Set([...(sameEntry ? (prev.result.touched || []) : []), ...touchedNow])];
     const edit = { at: now, reason: upd.reason };
 
     if (prev && vnDate(prev.at) === today && prev.source === 'ai+human') {
@@ -1289,8 +1303,8 @@ if (settings.notify && typeof NotificationsModule !== 'undefined') {
         <span>SL <b class="sl">${esc(p.sl === null ? p.sl_rule || '?' : p.sl)}</b></span>
         ${p.targets.map((t, i) => `<span>TP${i + 1} <b class="tp">${esc(t.price)}</b>${t.r !== null ? ` · <b>+${esc(t.r)}R</b>` : ''}</span>`).join('')}
       </div>
-      ${p.risk ? `<div class="ai-risk">${riskLine(view.sym, { ...p.risk, atr_mult: p.risk.atr_mult === null ? '?' : p.risk.atr_mult })}</div>` : ''}
-      ${p.sl_basis ? `<div class="ms-muted">SL ${esc(p.sl_basis)}</div>` : ''}
+      ${p.risk ? `<div class="ai-risk">${riskLine(view.sym, p.risk)}</div>` : ''}
+      ${p.entry_tf ? `<div class="ms-muted">SL và trailing theo CT ${esc(p.entry_tf)}${p.sl_basis ? ' (SL tự tính)' : ''}</div>` : ''}
       ${p.trigger ? `<div><b>Kích hoạt:</b> ${esc(p.trigger)}</div>` : ''}
       ${p.invalidation ? `<div><b>Bỏ khi:</b> ${esc(p.invalidation)}</div>` : ''}
       ${p.management ? `<div class="ms-muted">${esc(p.management)}</div>` : ''}
@@ -1349,7 +1363,6 @@ if (settings.notify && typeof NotificationsModule !== 'undefined') {
 .ai-levels-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .ai-levels-col{border:1px solid var(--border-color);border-radius:var(--radius-sm);padding:6px 8px}
 .ai-levels-col>b{display:block;font-size:11px;margin-bottom:4px;color:var(--text-secondary)}
-.ai-collab-box{border:1px solid var(--border-color);border-left:3px solid var(--accent-blue);background:var(--bg-elevated);border-radius:var(--radius-sm);padding:6px 8px;margin:6px 0;font-size:11.5px;line-height:1.45}
 .ai-sync-toast{display:inline-flex;align-items:center;gap:4px;font-size:11.5px;font-weight:600;color:var(--green);margin:0 0 6px;cursor:pointer}
 .ai-quota{border:1px solid var(--border-color);background:var(--bg-elevated);border-radius:var(--radius-sm);padding:8px 10px;margin-bottom:10px;font-size:11.5px;line-height:1.5}
 .ai-quota.low{border-color:#d97706}
@@ -1373,9 +1386,6 @@ if (settings.notify && typeof NotificationsModule !== 'undefined') {
 .ai-copy{margin-left:auto;border:1px solid var(--border-color);background:var(--bg-panel);color:var(--text-secondary);border-radius:var(--radius-sm);padding:1px 7px;font-size:10.5px;cursor:pointer}
 .ai-sc{border:1px solid var(--border-color);border-left:3px solid var(--accent-blue);border-radius:var(--radius-sm);padding:6px 8px;margin-bottom:6px;font-size:12px;line-height:1.45}
 .ai-sc.bull{border-left-color:var(--green)} .ai-sc.bear{border-left-color:var(--red)}
-.ai-hist{display:flex;flex-wrap:wrap;gap:4px}
-.ai-hist button{border:1px solid var(--border-color);background:var(--bg-panel);color:var(--text-secondary);border-radius:var(--radius-sm);padding:3px 6px;font-size:10.5px;font-family:var(--font-mono);cursor:pointer}
-.ai-hist button.active{border-color:var(--accent-blue);color:var(--accent-blue)}
 .ai-status{font-size:11px;color:var(--text-secondary);line-height:1.5;margin-top:10px;padding-top:8px;border-top:1px solid var(--border-color)}
 .ai-err{color:var(--red)}
 .ai-field{display:flex;flex-direction:column;gap:4px;margin-bottom:10px;font-size:12px}
@@ -1401,6 +1411,15 @@ if (settings.notify && typeof NotificationsModule !== 'undefined') {
 .ai-warn.l4{border-left-color:var(--red)}
 .ai-warn-top{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:4px}
 .ai-warn-chips{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:4px}
+.ai-risk{font-size:11.5px;line-height:1.5;margin:2px 0 4px;color:var(--text-secondary)}
+.ai-histbar{display:flex;align-items:center;gap:6px;margin:4px 0 6px;font-size:11px}
+.ai-select{flex:1;min-width:0;background:var(--bg-panel);border:1px solid var(--border-color);border-radius:var(--radius-sm);padding:3px 6px;color:var(--text-primary);font-size:11.5px;font-family:var(--font-mono)}
+.ai-fold{margin:6px 0;border:1px solid var(--border-color);border-radius:var(--radius-sm);background:var(--bg-elevated)}
+.ai-fold>summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:6px;padding:5px 9px;font-size:11.5px;font-weight:600;color:var(--text-secondary)}
+.ai-fold>summary::-webkit-details-marker{display:none}
+.ai-fold-body{padding:0 9px 8px;font-size:11.5px;line-height:1.45}
+.ai-fold-sec{font-size:10.5px;text-transform:uppercase;letter-spacing:.5px;color:var(--text-secondary);font-weight:700;margin:6px 0 3px}
+.ai-edit-tag{font-size:10px;font-weight:600;color:var(--accent-blue);text-transform:none;letter-spacing:0;margin-left:4px}
 `;
 
   function injectCss() {
@@ -1462,10 +1481,10 @@ if (settings.notify && typeof NotificationsModule !== 'undefined') {
     return [
       `${orderLabel(o)} ${id} (${flow(o)})`,
       `Vào: ${o.entry}`,
-      `SL: ${o.sl}${o.sl_basis ? ` (${o.sl_basis})` : ''}`,
-      ...(o.risk ? [`Rủi ro 1R: ${o.risk.dist} giá (${o.risk.pct}%, ${o.risk.atr_mult} ATR)`] : []),
+      `SL: ${o.sl}`,
+      ...(o.risk ? [`Risk: ${o.risk.dist} giá`] : []),
       ...o.targets.map((t, k) => `TP${k + 1}: ${t.price} (+${t.r}R)`),
-      ...(o.trail ? [`Trailing: theo cấu trúc ${o.trail.tf}${o.trail.level !== null ? `, mức dời hiện có ${o.trail.level}` : ''}`] : []),
+      slNote(o),
       ...(o.exit_early_if ? [`Thoát sớm nếu: ${o.exit_early_if}`] : []),
       ...o.management,
     ].join('\n');
@@ -1473,7 +1492,7 @@ if (settings.notify && typeof NotificationsModule !== 'undefined') {
 
   function renderOrders(e) {
     const r = e.result;
-    let html = '<div class="ai-sec">Cơ hội & Setup theo hệ thống</div>';
+    let html = `<div class="ai-sec">Cơ hội & Setup theo hệ thống${mark(r, 'orders')}</div>`;
     if (!r.orders.length) {
       html += `<div class="ai-p ms-muted">${r.stale ? 'Thị trường có vẻ đóng cửa, không đưa lệnh.' : 'Chưa có setup đạt đủ điều kiện bắt buộc. Ưu tiên đứng ngoài chờ.'}</div>`;
     }
@@ -1494,11 +1513,10 @@ if (settings.notify && typeof NotificationsModule !== 'undefined') {
             ${o.targets.map((t, n) => `<span>${tpText(t, n)}</span>`).join('')}
           </div>
           ${o.risk ? `<div class="ai-risk">${riskLine(view.sym, o.risk)}</div>` : ''}
-          ${o.sl_tight ? '<div class="ai-err">⚠ SL ngắn hơn 1 ATR khung vào: dễ bị quét, cân nhắc giảm khối lượng.</div>' : ''}
-          ${o.risk ? `<div class="ai-risk">${riskLine(view.sym, o.risk)}</div>` : ''}
           <div class="ms-muted">${esc(slNote(o))}</div>
           ${o.sl_tight ? '<div class="ai-err">⚠ SL ngắn hơn 1 ATR khung vào: dễ bị quét, cân nhắc giảm khối lượng.</div>' : ''}
-          <div class="${o.verdict === 'wait' ? 'ai-err' : ''}"><b>${VERDICT[o.verdict]}</b>${o.confidence ? ' · tin cậy ' + esc(o.confidence) : ''}${o.note ? ': ' + esc(o.note) : ''}</div>
+          <div class="${o.verdict === 'wait' ? 'ai-err' : ''}"><b>${VERDICT[o.verdict]}</b>
+          ${o.confidence ? ' · tin cậy ' + esc(o.confidence) : ''}${o.note ? ': ' + esc(o.note) : ''}</div>
           ${(o.confluence || []).map((x) => `<div class="ms-muted">+ ${esc(x)}</div>`).join('')}
           ${o.exit_early_if ? `<div class="ms-muted">Thoát sớm nếu: ${esc(o.exit_early_if)}</div>` : ''}
           ${o.management.map((m) => `<div class="ms-muted">• ${esc(m)}</div>`).join('')}
@@ -1510,7 +1528,7 @@ if (settings.notify && typeof NotificationsModule !== 'undefined') {
       html += '<div class="ai-sec">Đang theo dõi (sắp đạt)</div>';
       html += r.watchlist
         .map((w) => `<div class="ai-sc ${w.side === 'buy' ? 'bull' : 'bear'}"><b>${w.side.toUpperCase()} · ${esc(flow(w))}</b>${w.phase !== undefined ? ` <span class="ai-chip">Bước ${w.phase}/5 · ${esc(PHASE_TEXT[w.phase_label] || '')}</span>` : ''}${w.failed_required !== undefined && w.failed_required <= 1 ? ' <span class="ai-chip">Gần đạt</span>' : ''}${w.trigger_level ? `<br><span class="ms-muted">Mốc kích hoạt: ${esc(w.trigger_level)}</span>` : ''}
-        ${w.preview ? `<div class="ai-p ms-muted">Dự kiến: vào ~<b>${esc(w.preview.entry)}</b> (${esc(w.preview.entry_basis)}) · SL ~<b class="sl">${esc(w.preview.sl)}</b> (${esc(w.preview.sl_basis)})${w.preview.too_wide ? ' <span class="ai-err">⚠ SL quá xa</span>' : ''}<br>${riskLine(view.sym, w.preview.risk)}<br>${w.preview.targets.map((t, n) => tpText(t, n)).join(' · ')}</div>` : ''}
+                ${w.preview ? `<div class="ai-p ms-muted">Dự kiến: vào ~<b>${esc(w.preview.entry)}</b> (${esc(w.preview.entry_basis)}) · SL ~<b class="sl">${esc(w.preview.sl)}</b>${w.preview.too_wide ? ' <span class="ai-err">⚠ SL quá xa</span>' : ''}<br>${riskLine(view.sym, w.preview.risk)}<br>${w.preview.targets.map((t, n) => tpText(t, n)).join(' · ')}<br>SL và trailing theo CT ${esc(w.entry_tf)}</div>` : ''}
         ${w.wait_for.map((x) => `<br>${esc(x)}`).join('')}${checklistHtml(w.checklist)}</div>`)
         .join('');
     }
@@ -1537,7 +1555,7 @@ if (settings.notify && typeof NotificationsModule !== 'undefined') {
 
     if (L && (L.macro || L.swing || L.entry)) {
       return `
-        <div class="ai-sec">Đọc cấu trúc theo 3 tầng khung</div>
+        <div class="ai-sec">Đọc cấu trúc theo 3 tầng khung${mark(r, 'layers')}</div>
         ${L.macro ? `<div class="ai-layer"><div class="ai-layer-title">1. Khung lớn (MN → D1)</div><div>${esc(L.macro)}</div></div>` : ''}
         ${L.swing ? `<div class="ai-layer"><div class="ai-layer-title">2. Khung quyết định (H12 → H2)</div><div>${esc(L.swing)}</div></div>` : ''}
         ${L.entry ? `<div class="ai-layer"><div class="ai-layer-title">3. Khung vào lệnh (H1 → M5)</div><div>${esc(L.entry)}</div></div>` : ''}
@@ -1584,19 +1602,23 @@ if (settings.notify && typeof NotificationsModule !== 'undefined') {
     </div>`;
   }
 
+  function renderSyncFold(id, e) {
+    const notes = collab[id] || [];
+    const edits = (e && e.edits) || [];
+    if (!notes.length && !edits.length) return '';
+    return `<details class="ai-fold"><summary>✎ Đã tinh chỉnh từ trao đổi <span class="ai-chip">${Math.max(notes.length, edits.length)}</span></summary>
+      <div class="ai-fold-body">
+        ${edits.length ? `<div class="ai-fold-sec">Lần tinh chỉnh gần đây</div>${edits.slice(-4).reverse().map((ed) => `<div>• ${fmtTime(ed.at).slice(0, 5)}: ${esc(ed.reason)}</div>`).join('')}` : ''}
+        ${notes.length ? `<div class="ai-fold-sec">Điểm thống nhất đang kế thừa</div>${notes.slice(0, 3).map((n) => `<div>• ${esc(n.note)} <span class="ms-muted">(${esc(n.price)})</span></div>`).join('')}
+          <button class="ai-copy" style="margin:6px 0 0" data-act="clearCollab">Xoá ghi chú</button>` : ''}
+      </div></details>`;
+  }
+
   function renderAnalysis(id) {
     const list = history[id] || [];
     const e = list[view.sel] || list[0];
-    const notes = collab[id] || [];
-    const notesHtml = notes.length
-      ? `<div class="ai-sec" style="display:flex;align-items:center;justify-content:space-between">
-           <span>Ghi chú AI + Trader đang đồng bộ (${notes.length})</span>
-           <button class="ai-copy" data-act="clearCollab">Xoá ghi chú</button>
-         </div>
-         ${notes.map((n) => `<div class="ai-p ms-muted">• [${fmtTime(n.at)} · ${esc(n.price)}] ${esc(n.note)}</div>`).join('')}`
-      : '';
     if (!e) {
-      return `<div class="ai-p ms-muted">Chưa có nhận định hàng ngày nào cho ${esc(id)}. Bấm ${ic('reload')} để phân tích ngay.</div>${notesHtml}`;
+      return `<div class="ai-p ms-muted">Chưa có nhận định hàng ngày nào cho ${esc(id)}. Bấm ${ic('reload')} để phân tích ngay.</div>${renderSyncFold(id, null)}`;
     }
     const r = e.result;
     const b = BIAS[r.bias] || BIAS.neutral;
@@ -1604,8 +1626,8 @@ if (settings.notify && typeof NotificationsModule !== 'undefined') {
     const trendCard = (tf, bias) => {
       const m = BIAS[bias] || BIAS.neutral;
       const k = bias === 'bullish' ? 'up' : bias === 'bearish' ? 'down' : 'side';
-      const mark = bias === 'bullish' ? '▲' : bias === 'bearish' ? '▼' : '●';
-      return `<div class="ai-trend-card ${k}"><span class="ai-trend-tf">${esc(tf)}</span><span class="ai-trend-val">${mark} ${m.text}</span></div>`;
+      const arrow = bias === 'bullish' ? '▲' : bias === 'bearish' ? '▼' : '●';
+      return `<div class="ai-trend-card ${k}"><span class="ai-trend-tf">${esc(tf)}</span><span class="ai-trend-val">${arrow} ${m.text}</span></div>`;
     };
     const trendStrip = `<div class="ai-trend">${trendCard(r.anchor_tf || 'W1', r.bias || sys.bias || 'neutral')}${trendCard(r.daily_tf || 'D1', r.daily_bias || sys.daily_bias || 'neutral')}</div>`;
     const lv = (a, cls) =>
@@ -1622,33 +1644,29 @@ if (settings.notify && typeof NotificationsModule !== 'undefined') {
         ${e.source === 'ai+human' ? '<span class="ai-chip ai-collab">AI + Trader</span>' : ''}
       </div>
       <div class="ai-p ms-muted">${fmtTime(e.at)}${e.updatedAt ? ` · chỉnh ${fmtTime(e.updatedAt)}` : ''} · giá ${esc(e.price)} · ${esc(e.model)}</div>
-      ${e.edits && e.edits.length ? `<div class="ai-collab-box"><b>Tinh chỉnh từ trao đổi</b>${e.edits.map((ed) => `<div>• ${fmtTime(ed.at).slice(0, 5)}: ${esc(ed.reason)}</div>`).join('')}</div>` : ''}
-      <p class="ai-p">${esc(r.summary)}</p>
+      ${renderSyncFold(id, e)}
+      <p class="ai-p">${esc(r.summary)}${mark(r, 'summary')}</p>
       ${r.out_of_phase ? `<div class="ai-p ms-muted">${esc(r.out_of_phase)}</div>` : ''}
-      ${r.day_plan ? `<div class="ai-sec">Kế hoạch hành động</div><div class="ai-plan">${esc(r.day_plan)}</div>` : ''}
+      ${r.day_plan ? `<div class="ai-sec">Kế hoạch hành động${mark(r, 'day_plan')}</div><div class="ai-plan">${esc(r.day_plan)}</div>` : ''}
       ${renderOrders(e)}
-      ${r.scenarios.length ? '<div class="ai-sec">Kịch bản ưu tiên</div>' : ''}
+      ${r.scenarios.length ? `<div class="ai-sec">Kịch bản ưu tiên${mark(r, 'scenarios')}</div>` : ''}
       ${r.scenarios
         .map(
           (s) => `<div class="ai-sc ${s.direction}"><b>${esc(s.name)}</b><br>${esc(s.condition)}<br><span class="ms-muted">Mục tiêu: ${esc(s.target)} · Vô hiệu: ${esc(s.invalidation)}</span></div>`
         )
         .join('')}
-      <div class="ai-sec">Vùng giá trọng yếu</div>
+      <div class="ai-sec">Vùng giá trọng yếu${mark(r, 'key_levels')}</div>
       <div class="ai-levels-grid">
         <div class="ai-levels-col"><b>Hỗ trợ</b>${lv(r.key_levels && r.key_levels.support, 'sup')}</div>
         <div class="ai-levels-col"><b>Kháng cự</b>${lv(r.key_levels && r.key_levels.resistance, 'res')}</div>
       </div>
       ${renderLayersHtml(r, e)}
-      ${r.risks && r.risks.length ? `<div class="ai-sec">Rủi ro cần lưu ý</div>${r.risks.map((x) => `<div class="ai-p">• ${esc(x)}</div>`).join('')}` : ''}
+      ${r.risks && r.risks.length ? `<div class="ai-sec">Rủi ro cần lưu ý${mark(r, 'risks')}</div>${r.risks.map((x) => `<div class="ai-p">• ${esc(x)}</div>`).join('')}` : ''}
       ${r.changes_vs_previous ? `<div class="ai-sec">Thay đổi so với lần trước</div><div class="ai-p">${esc(r.changes_vs_previous)}</div>` : ''}
-      ${notesHtml}
-      ${
-        list.length > 1
-          ? `<div class="ai-sec">Lịch sử</div><div class="ai-hist">${list
-              .map((h, i) => `<button data-act="sel" data-i="${i}" class="${i === view.sel ? 'active' : ''}">${fmtTime(h.at).slice(0, 5)} ${BIAS[h.result.bias].text}${h.source === 'ai+human' ? ' · AI+T' : ''}</button>`)
-              .join('')}</div>`
-          : ''
-      }
+      ${list.length > 1 ? `<div class="ai-sec">Lịch sử</div><div class="ai-histbar"><span class="ms-muted">Bản đang xem</span>
+        <select class="ai-select" data-act="selChange">${list.map((h, i) =>
+          `<option value="${i}" ${i === view.sel ? 'selected' : ''}>${fmtTime(h.at)} · ${BIAS[h.result.bias].text}${h.source === 'ai+human' ? ' · AI+T' : ''}${i === 0 ? ' (mới nhất)' : ''}</option>`).join('')}
+        </select></div>` : ''}
       ${e.snapshot ? `<details><summary>Dữ liệu gốc đã gửi cho AI (lần mới nhất)</summary><pre>${esc(JSON.stringify(e.snapshot, null, 1))}</pre></details>` : ''}
       <div class="ai-note">Nhận định kỹ thuật tự động từ nến đã đóng (MN → M5), không phải lời khuyên đầu tư.</div>`;
   }
@@ -1845,6 +1863,9 @@ if (settings.notify && typeof NotificationsModule !== 'undefined') {
     function bind() {
     panel.addEventListener('click', (e) => { e.stopPropagation(); onPanelClick(e); });
     panel.addEventListener('input', (e) => { if (e.target.id === 'aiChatInput') drafts[view.sym] = e.target.value; });
+    panel.addEventListener('change', (e) => {
+      if (e.target.dataset && e.target.dataset.act === 'selChange') { view.sel = Number(e.target.value) || 0; render(true); }
+    });
     panel.addEventListener('keydown', (e) => {
       if (e.target.tagName !== 'TEXTAREA' && e.target.tagName !== 'INPUT') return;
       e.stopPropagation(); // không để phím tắt của app bắt chữ đang gõ

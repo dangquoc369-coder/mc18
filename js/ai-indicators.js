@@ -548,6 +548,17 @@ const AiIndicators = (function () {
     return null;
   };
 
+    // SL = đáy (chiều tăng) / đỉnh (chiều giảm, trong không gian lật cũng là đáy) cấu trúc hệ thống
+  // ĐÃ XÁC NHẬN GẦN NHẤT, thuộc xu hướng hiện tại và nằm dưới giá tham chiếu.
+  function nearestStop(v, ref) {
+    const from = v.st.trendOrigin ? v.st.trendOrigin.idx : 0;
+    for (let k = v.st.pivots.length - 1; k >= 0; k--) {
+      const p = v.st.pivots[k];
+      if (!p.high && p.idx >= from && p.price < ref) return p;
+    }
+    return v.st.key;
+  }
+
   function atZone(v) {
     const corr = v.mom.correction;
     let pull = Infinity;
@@ -704,8 +715,9 @@ function evaluateRow(A, row, dir, mode, price, px, opt = {}) {
     const P = price * dir;
     const e = entry.v;
     let plan = null;
+    const stopPv = entry.hasSt ? nearestStop(e, P) : null;
     if (entry.hasSt && P > e.st.key.price) {
-      const structSl = e.st.key.price - CFG.slBufferAtr * e.atr;
+      const structSl = stopPv.price - CFG.slBufferAtr * e.atr;
       const make = (type, at) =>
         at > structSl && at - structSl <= CFG.maxSlAtr * e.atr
           ? { type, entry: at, sl: structSl, tight: at - structSl < CFG.minSlAtr * e.atr }
@@ -713,7 +725,7 @@ function evaluateRow(A, row, dir, mode, price, px, opt = {}) {
       plan = make('market', P);
       if (!plan) {
         const b = lastBroken(e, P);
-        if (b && b.price > e.st.key.price) plan = make('limit', b.price);
+        if (b && b.price > stopPv.price) plan = make('limit', b.price);
       }
       check(`${entry.tf} giá chưa chạy quá xa đáy/đỉnh cấu trúc`, plan);
     }
@@ -732,11 +744,11 @@ function evaluateRow(A, row, dir, mode, price, px, opt = {}) {
     const cap = counter ? CFG.trailCapCounter : CFG.trailCap;
     const trail = rank(entry.tf) > rank(cap) ? cap : entry.tf;
     const down = MANAGE_DOWN[trail];
-    // mức dời SL kế tiếp = đáy cấu trúc hệ thống hiện tại của khung trailing (chỉ khi cao hơn SL đang có)
+    // mức dời SL kế tiếp = đáy cấu trúc hệ thống gần nhất của khung trailing (chỉ khi cao hơn SL đang có)
     const tv = view(A, trail, dir);
     let trailLevel = null;
     if (plan && tv && tv.st.trend === 1) {
-      const lvl = tv.st.key.price - CFG.slBufferAtr * tv.atr;
+      const lvl = nearestStop(tv, tv.c[tv.i].close).price - CFG.slBufferAtr * tv.atr;
       if (lvl > plan.sl) trailLevel = px(lvl * dir);
     }
     const brokenPivot = e.st.pivots.filter((p) => p.high).slice(-1)[0];
@@ -789,10 +801,15 @@ function evaluateRow(A, row, dir, mode, price, px, opt = {}) {
     // Dự kiến vào/SL/TP cho setup chưa đủ điều kiện (SL dự đoán theo cấu trúc khung entry)
     let preview = null;
     if (!ready && phase > 0) {
-      const sinceT = dCorr ? decision.v.c[dCorr.start].time : e.c[Math.max(0, e.i - 30)].time;
-      let swLow = null;
-      for (let k = e.i; k >= 0 && e.c[k].time >= sinceT; k--) if (swLow === null || e.c[k].low < swLow) swLow = e.c[k].low;
-      const base = entry.hasSt ? e.st.key.price : swLow;
+      let base;
+      if (entry.hasSt) base = nearestStop(e, P).price;
+      else {
+        // chưa có cấu trúc: đáy nhịp hồi GẦN NHẤT của khung entry (từ đỉnh cấu trúc gần nhất, tối đa 30 nến)
+        const lastHigh = e.st.pivots.filter((p) => p.high).slice(-1)[0];
+        const from = Math.max(lastHigh ? lastHigh.idx : 0, e.i - 30);
+        base = null;
+        for (let k = e.i; k >= from; k--) if (base === null || e.c[k].low < base) base = e.c[k].low;
+      }
       if (base !== null) {
         const pSl = base - CFG.slBufferAtr * e.atr;
         const pEntry = !entry.hasSt && brokenPivot && brokenPivot.price > P ? brokenPivot.price : P;
@@ -812,7 +829,7 @@ function evaluateRow(A, row, dir, mode, price, px, opt = {}) {
       }
     }
 
-        // Hội tụ: càng nhiều yếu tố cùng chỉ một vùng càng tin cậy (dùng để AI cân nhắc "take" hay "take_small")
+    // Hội tụ: càng nhiều yếu tố cùng chỉ một vùng càng tin cậy (dùng để AI cân nhắc "take" hay "take_small")
     const dk = decision && decision.v.mom.correction;
     const confluence = [];
     if (sw && sw.retrace >= 0.45 && sw.retrace <= 0.68) confluence.push(`hồi ${(sw.retrace * 100).toFixed(0)}% sóng ${trend.tf} (vùng Fibo 0.5-0.618)`);
@@ -853,7 +870,7 @@ function evaluateRow(A, row, dir, mode, price, px, opt = {}) {
             sl_basis: `CT ${entry.tf}`,
             sl_tight: plan.tight,
             risk,
-            structure_level: px(e.st.key.price * dir),
+            structure_level: px(stopPv.price * dir),
             targets,
             trail: { tf: trail, level: trailLevel },
           }
@@ -1260,6 +1277,7 @@ function evaluateRow(A, row, dir, mode, price, px, opt = {}) {
       structure: {
         trend: trend === 1 ? 'up' : trend === -1 ? 'down' : 'none',
         key_level: side.st.trend === 1 ? px(side.st.key.price * sign) : null,
+        sl_level: side.st.trend === 1 ? px(nearestStop(side, side.c[i].close).price * sign) : null,
         last_event: lastEvent ? { type: lastEvent.type, level: px(lastEvent.level), bars_ago: i - lastEvent.idx } : null,
         recent_pivots: fibStruct.pivots.slice(-6).map((p) => ({ type: p.high ? 'high' : 'low', price: px(p.price), bars_ago: i - p.idx })),
       },
