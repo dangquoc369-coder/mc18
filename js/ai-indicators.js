@@ -43,6 +43,9 @@ const AiIndicators = (function () {
     adxLen: 14,
     trailCap: 'D1',           // trần khung dời SL (>= H4 nghĩa là luôn dời theo đúng khung entry)
     trailCapCounter: 'H12',   // như trên, cho lệnh ngược xu hướng lớn
+    waveLookback: 160,        // nhớ các nhịp RSI trong 160 nến
+    waveMemory: 60,           // nhịp đã cắt lại WMA45 quá 60 nến thì không còn tính là "đang liên quan"
+    chainBars: 30,            // pullback_chain: nhịp cắt lại trong 30 nến gần nhất của chính khung đó
   };
   const MIN_CANDLES = 100; // RSI14 + WMA45 cần tối thiểu ~60 nến
 
@@ -386,6 +389,52 @@ const AiIndicators = (function () {
     return null;
   }
 
+    // Liệt kê MỌI nhịp "RSI dưới cả EMA9 và WMA45" trong waveLookback nến, gộp nhịp rời rạc.
+  // Trong không gian lật, nhịp này chính là nhịp RSI THỰC vọt lên (hồi của xu hướng giảm).
+  function rsiWaves(r, e, w) {
+    const i = r.length - 1;
+    const has = (k) => k >= 0 && r[k] !== null && e[k] !== null && w[k] !== null;
+    const spread = (k) => Math.max(r[k], e[k], w[k]) - Math.min(r[k], e[k], w[k]);
+    const aboveBoth = (k) => r[k] > e[k] && r[k] > w[k];
+    const lo = Math.max(1, i - CFG.waveLookback);
+    const gapAbove = (a, b) => { for (let m = a + 1; m < b; m++) if (has(m) && r[m] > w[m]) return true; return false; };
+
+    const runs = [];
+    let cur = null;
+    for (let k = lo; k <= i; k++) {
+      if (!has(k) || !(r[k] < e[k] && r[k] < w[k])) continue;
+      // gộp: cách <= 4 nến, hoặc giữa chừng RSI chưa từng quay lên trên WMA45
+      if (cur && (k - cur.last <= 4 || !gapAbove(cur.last, k))) cur.last = k;
+      else { cur = { first: k, last: k }; runs.push(cur); }
+    }
+
+    return runs.map((run, n) => {
+      const prevLast = n ? runs[n - 1].last : lo - 1;
+      let start = run.first;
+      while (start - 1 > prevLast && has(start - 1) && !aboveBoth(start - 1)) start--;
+      let recrossIdx = null;
+      for (let m = run.last + 1; m <= i; m++) if (has(m) && r[m] > w[m]) { recrossIdx = m; break; }
+      const end = recrossIdx !== null ? recrossIdx : i;
+      let minRsi = Infinity, maxSpread = 0, peakIdx = start;
+      for (let k = start; k <= run.last; k++) {
+        if (!has(k)) continue;
+        minRsi = Math.min(minRsi, r[k]);
+        if (spread(k) > maxSpread) { maxSpread = spread(k); peakIdx = k; }
+      }
+      let narrowedIdx = null;
+      if (maxSpread >= CFG.minSpread) {
+        for (let k = peakIdx; k <= end; k++) {
+          if (has(k) && spread(k) <= CFG.narrowRatio * maxSpread) { narrowedIdx = k; break; }
+        }
+      }
+      let preMax = r[start];
+      for (let k = Math.max(0, start - 30); k < start; k++) if (has(k)) preMax = Math.max(preMax, r[k]);
+      let wasUp = false;
+      for (let k = Math.max(0, start - 60); k < start; k++) if (has(k) && r[k] > w[k]) { wasUp = true; break; }
+      return { start, last: run.last, peakIdx, maxSpread, minRsi, rsiDrop: Math.max(0, preMax - minRsi), narrowedIdx, recrossIdx, wasUp };
+    });
+  }
+  
   // ===================== MOMENTUM: RSI + EMA9 + WMA45 =====================
   function momentum(r, e, w) {
     const i = r.length - 1;
@@ -425,36 +474,25 @@ const AiIndicators = (function () {
     }
     out.sideway = total >= 20 && inside / total >= 0.85 && xW >= 2 && xW + xE >= 6;
 
-    // Sóng điều chỉnh: sau khi ở trên WMA45, RSI cắt xuống cả 2 đường trung bình
-    const below = (k) => has(k) && r[k] < e[k] && r[k] < w[k];
-    let lastBelow = -1;
-    for (let k = i; k >= Math.max(0, i - CFG.corrLookback); k--) if (below(k)) { lastBelow = k; break; }
-    if (lastBelow < 0) return out;
-    let start = lastBelow;
-    while (has(start - 1) && !(r[start - 1] > e[start - 1] && r[start - 1] > w[start - 1])) start--;
-    let wasUp = false;
-    let preMax = r[start];
-    for (let k = start - 1; k >= start - CFG.corrLookback && has(k); k--) {
-      if (r[k] > w[k]) wasUp = true;
-      preMax = Math.max(preMax, r[k]);
-    }
-    if (!wasUp) return out;
-    // Pha điều chỉnh đã xong (RSI quay lại trên WMA45 từ lâu) vẫn được nhớ trong cửa sổ corrLookback, đánh dấu finished
-    const finished = out.above && crossUp !== null && crossUp > CFG.corrDoneBars && i - crossUp > lastBelow;
-    let minRsi = Infinity;
-    let maxSpread = 0;
-    for (let k = start; k <= i; k++) { minRsi = Math.min(minRsi, r[k]); maxSpread = Math.max(maxSpread, spread(k)); }
-    if (maxSpread < CFG.minSpread) return out;
+        // Nhớ nhiều nhịp: lấy nhịp ĐÁNG KỂ gần nhất (không để nhịp dip nhỏ mới xoá nhịp lớn trước đó)
+    const waves = rsiWaves(r, e, w);
+    out.waves = waves;
+    const sig = waves.filter((x) => x.wasUp && x.maxSpread >= CFG.minSpread &&
+      (x.recrossIdx === null || i - x.recrossIdx <= CFG.waveMemory));
+    const wv = sig[sig.length - 1];
+    if (!wv) return out;
+    const finished = wv.recrossIdx !== null && i - wv.recrossIdx > CFG.corrDoneBars;
     const turning = r[i] > e[i] && r[i] > r[i - 2];
     out.correction = {
-      start,
-      barsAgo: i - start,
-      minRsi,
-      rsiDrop: preMax - minRsi,
-      maxSpread,
-      keyOk: minRsi >= CFG.rsiKey - CFG.rsiKeyTol,
+      start: wv.start,
+      barsAgo: i - wv.start,
+      minRsi: wv.minRsi,
+      rsiDrop: wv.rsiDrop,
+      maxSpread: wv.maxSpread,
+      keyOk: wv.minRsi >= CFG.rsiKey - CFG.rsiKeyTol,
       finished,
-      narrowing: turning || (spread(i) <= CFG.narrowRatio * maxSpread && r[i] >= r[i - 2]),
+      narrowedEver: wv.narrowedIdx !== null,
+      narrowing: turning || wv.narrowedIdx !== null || (spread(i) <= CFG.narrowRatio * wv.maxSpread && r[i] >= r[i - 2]),
     };
     return out;
   }
@@ -497,6 +535,7 @@ const AiIndicators = (function () {
     const st = analyzeStructure(closed, e21, atr);
     return {
       c: closed, i,
+      e21, rsiArr: rc.rsi,            // <-- thêm
       ema21: e21[i], atr: atr[i],
       st,
       swing: currentSwing(closed, st.pivots, atr),
@@ -728,6 +767,8 @@ function evaluateRow(A, row, dir, mode, price, px, opt = {}) {
         if (b && b.price > stopPv.price) plan = make('limit', b.price);
       }
       check(`${entry.tf} giá chưa chạy quá xa đáy/đỉnh cấu trúc`, plan);
+    } else if (entry.hasSt) {
+      check(`${entry.tf} giá chưa phá khoá cấu trúc (${px(e.st.key.price * dir)})`, false);
     }
 
     let targets = [];
@@ -890,6 +931,8 @@ function evaluateRow(A, row, dir, mode, price, px, opt = {}) {
       confluence,
       failed_required: failedRequired,
       trigger_level: !entry.hasSt && brokenPivot ? px(brokenPivot.price * dir) : null,
+      blocking: ready ? [] : checks.filter((x) => !x.ok).sort((a, b) => Number(b.required) - Number(a.required)).slice(0, 4)
+        .map((x) => `${x.required ? '' : '(phụ) '}${x.label}`),
     };
   }
 
@@ -1035,23 +1078,70 @@ function evaluateRow(A, row, dir, mode, price, px, opt = {}) {
     };
   }
 
+    const CHAIN_TFS = ['D1', 'H12', 'H8', 'H6', 'H4', 'H2', 'H1', 'M30', 'M15', 'M10', 'M5'];
+  // Với chiều xu hướng chính: khung nào đã trải qua mở rộng -> thu hẹp -> cắt lại WMA45 (nhịp hồi xong),
+  // và khung nào đã có CT hệ thống theo xu hướng chính SAU nhịp hồi đó.
+  function pullbackChain(A, main, px) {
+    if (!main) return null;
+    const want = main === 1 ? 'up' : 'down';
+    const frames = [];
+    CHAIN_TFS.forEach((tf) => {
+      if (!A[tf]) return;
+      const v = view(A, tf, main); // không gian của xu hướng chính: "RSI dưới 2 đường" = nhịp hồi NGƯỢC xu hướng chính
+      if (!v || !v.mom || !v.mom.waves) return;
+      const i = v.i;
+      const sig = v.mom.waves.filter((x) => x.wasUp && x.maxSpread >= CFG.minSpread);
+      const wv = sig[sig.length - 1];
+      if (!wv || (wv.recrossIdx !== null && i - wv.recrossIdx > CFG.chainBars)) return;
+      const conf = [...v.st.events].reverse().find((ev) => ev.type === 'confirm_up' && ev.idx >= wv.start);
+      frames.push(strip({
+        tf,
+        stage: wv.recrossIdx !== null ? 'da_cat_tro_lai_WMA45' : wv.narrowedIdx !== null ? 'dang_thu_hep' : 'dang_mo_rong',
+        started_bars_ago: i - wv.start,
+        approx_hours_ago: Math.round(((i - wv.start) * TF[tf].sec) / 3600),
+        peak_spread: f1(wv.maxSpread),
+        narrowed_bars_ago: wv.narrowedIdx !== null ? i - wv.narrowedIdx : null,
+        recross_bars_ago: wv.recrossIdx !== null ? i - wv.recrossIdx : null,
+        rsi_extreme_real: f1(main === 1 ? wv.minRsi : 100 - wv.minRsi),
+        key_zone_intact: wv.minRsi >= CFG.rsiKey - CFG.rsiKeyTol,
+        main_structure_now: v.st.trend === 1,
+        main_structure_after_pullback_bars_ago: conf ? i - conf.idx : null,
+        ordinary_follows_main: A[tf].ordTrend === want,
+      }));
+    });
+    const done = frames.filter((f) => f.stage === 'da_cat_tro_lai_WMA45');
+    const bigDone = done.filter((f) => rank(f.tf) >= rank('H4'));
+    const smallStruct = frames.filter((f) => f.main_structure_after_pullback_bars_ago !== undefined && rank(f.tf) <= rank('H1'));
+    return {
+      main_trend: want,
+      frames,
+      pullback_finished_tfs: done.map((f) => f.tf),
+      entry_structure_tfs: smallStruct.map((f) => f.tf),
+      reading: bigDone.length && smallStruct.length
+        ? `Chuỗi hồi hoàn tất: ${bigDone.map((f) => f.tf).join('/')} đã mở rộng, thu hẹp rồi cắt lại; ${smallStruct.map((f) => f.tf).join('/')} đã có CT hệ thống theo xu hướng chính sau nhịp hồi`
+        : bigDone.length ? `Nhịp hồi đã xong ở ${bigDone.map((f) => f.tf).join('/')}, chờ khung nhỏ tạo CT hệ thống`
+        : frames.length ? 'Có nhịp hồi nhưng chưa hoàn tất ở khung H4 trở lên' : 'Không thấy nhịp hồi đáng kể gần đây',
+    };
+  }
+
   function evaluateSystem(A, kind, price, px) {
     const mode = MODES[kind] || UNIFIED_MODE;
     const all = [];
+    const skipped = { buy: [], sell: [] };
     mode.rows.forEach((id) => {
       const row = MAP.find((r) => r.id === id);
       [1, -1].forEach((dir) => {
-        evaluateRowAll(A, row, dir, mode, price, px).forEach((s) => all.push(s));
+        const res = evaluateRowAll(A, row, dir, mode, price, px);
+        if (!res.length) skipped[dir === 1 ? 'buy' : 'sell'].push(id);
+        res.forEach((s) => all.push(s));
       });
     });
     const ready = [];
     all.filter((s) => s.status === 'ready').forEach((s) => {
-      // cùng khung entry + cùng SL = cùng một lệnh: giữ dòng khung lớn hơn
       if (!ready.some((x) => x.side === s.side && x.entry_tf === s.entry_tf && x.order.sl === s.order.sl)) ready.push(s);
     });
     ready.sort((a, b) => b.score - a.score);
     const ratio = (s) => s.checklist.filter((x) => x.ok).length / s.checklist.length;
-    // "gần đạt" (thiếu <= 1 điều kiện bắt buộc) lên trước, rồi theo tỉ lệ đạt
     const watch = all
       .filter((s) => s.status !== 'ready' && s.phase > 0)
       .sort((a, b) => b.phase - a.phase || a.failed_required - b.failed_required || ratio(b) - ratio(a))
@@ -1068,6 +1158,7 @@ function evaluateRow(A, row, dir, mode, price, px, opt = {}) {
     return {
       anchor_tf: mode.anchor,
       early_warning: earlyWarning(A, a || d, px),
+      pullback_chain: pullbackChain(A, a || d, px),
       bias: labelOf(a),
       daily_tf: 'D1',
       daily_bias: labelOf(d),
@@ -1075,6 +1166,7 @@ function evaluateRow(A, row, dir, mode, price, px, opt = {}) {
       out_of_phase: opposite.length ? `${mode.anchor} ${a === 1 ? 'tăng' : 'giảm'} nhưng ${opposite.join(', ')} ngược pha` : null,
       setups: ready,
       watchlist: watch,
+      rows_without_setup: skipped,
       sideway: marketSideway(A, px, !!(ups.length && dns.length)),
     };
   }
@@ -1227,7 +1319,81 @@ function evaluateRow(A, row, dir, mode, price, px, opt = {}) {
     return { type: FLIP[b.type], level: -b.level, idx: b.idx };
   }
 
-  // ===================== SNAPSHOT 1 KHUNG =====================
+  const strip = (o) => { Object.keys(o).forEach((k) => { if (o[k] === null || o[k] === undefined) delete o[k]; }); return o; };
+
+  // 1) Lịch sử cấu trúc HỆ THỐNG của cả 2 chiều, quy về toạ độ giá thật
+  function structHistory(both, i, px) {
+    const evs = [];
+    [[both.up, 1], [both.dn, -1]].forEach(([v, sign]) => v.st.events.forEach((ev) => {
+      evs.push({ type: sign === 1 ? ev.type : FLIP[ev.type], level: ev.level * sign, idx: ev.idx });
+    }));
+    evs.sort((a, b) => a.idx - b.idx);
+    const active = [];
+    [[both.up, 1, 'up'], [both.dn, -1, 'down']].forEach(([v, sign, name]) => {
+      if (v.st.trend !== 1) return;
+      const conf = [...v.st.events].reverse().find((ev) => ev.type === 'confirm_up');
+      const o = v.st.trendOrigin;
+      active.push(strip({
+        dir: name,
+        confirmed_bars_ago: conf ? i - conf.idx : null,
+        origin: o ? { price: px(o.price * sign), bars_ago: i - o.idx } : null,
+        key_level: px(v.st.key.price * sign),
+        key_bars_ago: i - v.st.key.idx,
+        pivots_since_origin: o ? v.st.pivots.filter((p) => p.idx >= o.idx).length : null,
+        first_retrace_pct: v.st.firstRetrace !== null ? f1(v.st.firstRetrace * 100) : null,
+      }));
+    });
+    return {
+      kind: 'he_thong',
+      active, // xu hướng HỆ THỐNG đang còn hiệu lực (có thể rỗng)
+      events: evs.slice(-5).map((e) => ({ type: e.type, level: px(e.level), bars_ago: i - e.idx })),
+    };
+  }
+
+  // 2) Các nhịp RSI gần nhất (đã gộp), theo số liệu thực của RSI
+  //    sign = 1: nhịp RSI THỰC rớt xuống dưới cả 2 đường (hồi của xu hướng tăng)
+  //    sign = -1: nhịp RSI THỰC vọt lên trên cả 2 đường (hồi của xu hướng giảm)
+  function waveStory(mom, i, sign) {
+    if (!mom || !mom.waves) return [];
+    return mom.waves
+      .filter((x) => x.wasUp && x.maxSpread >= CFG.minSpread)
+      .slice(-3)
+      .map((x) => strip({
+        started_bars_ago: i - x.start,
+        peak_spread: f1(x.maxSpread),
+        peak_bars_ago: i - x.peakIdx,
+        narrowed_bars_ago: x.narrowedIdx !== null ? i - x.narrowedIdx : null,
+        recross_bars_ago: x.recrossIdx !== null ? i - x.recrossIdx : null,
+        extreme_rsi: f1(sign === 1 ? x.minRsi : 100 - x.minRsi),
+        key_zone_intact: x.minRsi >= CFG.rsiKey - CFG.rsiKeyTol,
+        stage: x.recrossIdx !== null ? 'da_cat_tro_lai_WMA45' : x.narrowedIdx !== null ? 'dang_thu_hep' : 'dang_mo_rong',
+      }));
+  }
+
+  function ema21Info(c, e21, i, atr, px) {
+    if (e21[i] === null) return null;
+    const side = (k) => (c[k].close >= e21[k] ? 1 : -1);
+    const s = side(i);
+    let streak = 1;
+    for (let k = i - 1; k >= 0 && e21[k] !== null && side(k) === s; k--) streak++;
+    return strip({
+      side: s === 1 ? 'close_above' : 'close_below',
+      streak_bars: streak,
+      slope_atr_10: e21[i - 10] !== null && atr ? f1((e21[i] - e21[i - 10]) / atr) : null,
+    });
+  }
+
+  function longRange(c, px, n) {
+    const i = c.length - 1;
+    const from = Math.max(0, i - n + 1);
+    let hi = -Infinity, lo = Infinity, hiI = from, loI = from;
+    for (let k = from; k <= i; k++) {
+      if (c[k].high > hi) { hi = c[k].high; hiI = k; }
+      if (c[k].low < lo) { lo = c[k].low; loI = k; }
+    }
+    return { bars: i - from + 1, high: px(hi), high_bars_ago: i - hiI, low: px(lo), low_bars_ago: i - loI, pos_pct: hi > lo ? f1(((c[i].close - lo) / (hi - lo)) * 100) : null };
+  }
+
   function snapshotTF(label, all, opts) {
     if (!Array.isArray(all) || all.length < MIN_CANDLES) return { tf: label, error: 'không đủ nến' };
     const o = opts || {};
@@ -1245,9 +1411,13 @@ function evaluateRow(A, row, dir, mode, price, px, opt = {}) {
     const corr = side.mom && side.mom.correction;
     const lastEvent = lastStructEvent(both);
     const sw = side.swing;
+    const ms = o.ordinary !== undefined ? o.ordinary : readOrdinaryStructure(closed, px);
+    const sysName = trend === 1 ? 'up' : trend === -1 ? 'down' : 'none';
+    const nRows = Math.min(o.bars || 40, closed.length);
+    const baseRow = closed.length - nRows;
+    const withInd = rank(label) >= rank('H1'); // cột ema21/rsi chỉ thêm từ H1 trở lên cho đỡ tốn token
     const candle = (c) => ({ time: iso(c.time), o: px(c.open), h: px(c.high), l: px(c.low), c: px(c.close) });
 
-    // Đưa pivot + origin của xu hướng đang hoạt động về toạ độ giá thật để tính Fibo đối xứng chuẩn 2 chiều
     const fibStruct = {
       trend,
       pivots: side.st.pivots.map((p) => ({
@@ -1275,19 +1445,30 @@ function evaluateRow(A, row, dir, mode, price, px, opt = {}) {
       atr14: px(v.atr),
       ema21: px(v.ema21),
       structure: {
-        trend: trend === 1 ? 'up' : trend === -1 ? 'down' : 'none',
+        kind: 'he_thong',
+        trend: sysName,
         key_level: side.st.trend === 1 ? px(side.st.key.price * sign) : null,
         sl_level: side.st.trend === 1 ? px(nearestStop(side, side.c[i].close).price * sign) : null,
         last_event: lastEvent ? { type: lastEvent.type, level: px(lastEvent.level), bars_ago: i - lastEvent.idx } : null,
-        recent_pivots: fibStruct.pivots.slice(-6).map((p) => ({ type: p.high ? 'high' : 'low', price: px(p.price), bars_ago: i - p.idx })),
+        recent_pivots: fibStruct.pivots.slice(-8).map((p) => ({ type: p.high ? 'high' : 'low', price: px(p.price), bars_ago: i - p.idx })),
       },
-      market_structure: o.ordinary !== undefined ? o.ordinary : readOrdinaryStructure(closed, px),
+      structure_history: structHistory(both, i, px),
+      market_structure: ms ? { kind: 'thuong', ...ms } : null,
+      struct_compare: ms
+        ? { system: sysName, ordinary: ms.trend, agree: sysName === 'none' ? ms.trend === 'none' : sysName === ms.trend }
+        : null,
       swing: sw
         ? { from: px(sw.from * sign), to: px(sw.to * sign), retrace_pct: f1(sw.retrace * 100), fast_move: sw.fast }
         : null,
       rsi: m
         ? { value: f1(m.rsi), ema9: f1(m.ema9), wma45: f1(m.wma45), spread: f1(m.spread), vs_wma45: m.above ? 'above' : 'below', three_lines: m.lines, sideway_40_60: m.sideway }
         : null,
+      rsi_waves: {
+        rsi_dip_waves: waveStory(both.up.mom, i, 1),
+        rsi_rally_waves: waveStory(both.dn.mom, i, -1),
+      },
+      ema21_context: ema21Info(closed, v.e21, i, v.atr, px),
+      range_120: longRange(closed, px, 120),
       sideway: both.up.sw
         ? {
             score: both.up.sw.score,
@@ -1322,8 +1503,12 @@ function evaluateRow(A, row, dir, mode, price, px, opt = {}) {
       patterns_last3: patterns,
       sweeps_last3: sweeps(closed, i),
       recent_candles: {
-        cols: ['time_utc', 'o', 'h', 'l', 'c'],
-        rows: closed.slice(-(o.bars || 40)).map((c) => [iso(c.time).slice(5, 16).replace('T', ' '), px(c.open), px(c.high), px(c.low), px(c.close)]),
+        cols: withInd ? ['time_utc', 'o', 'h', 'l', 'c', 'ema21', 'rsi'] : ['time_utc', 'o', 'h', 'l', 'c'],
+        rows: closed.slice(-nRows).map((c, j) => {
+          const row = [iso(c.time).slice(5, 16).replace('T', ' '), px(c.open), px(c.high), px(c.low), px(c.close)];
+          if (withInd) row.push(px(v.e21[baseRow + j]), f1(v.rsiArr[baseRow + j]));
+          return row;
+        }),
       },
     };
     if (o.derived) out.derived_from = o.derived;
@@ -1474,6 +1659,6 @@ function evaluateRow(A, row, dir, mode, price, px, opt = {}) {
     TF_SETS,
     CFG,
     MAP,
-    _test: { ema, wma, rsiCalc, atrCalc, analyze, analyzeStructure, analyzeBoth, momentum, currentSwing, evaluateSystem, fibonacci, readOrdinaryStructure, aggregate, bucketKey, mirror, priceAtRsi, makePx },
+    _test: { ema, wma, rsiCalc, atrCalc, analyze, analyzeStructure, analyzeBoth, momentum, currentSwing, evaluateSystem, fibonacci, readOrdinaryStructure, aggregate, bucketKey, mirror, priceAtRsi, makePx, rsiWaves, pullbackChain, structHistory },
   };
 })();

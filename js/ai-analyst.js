@@ -97,7 +97,19 @@ QUẢN TRỊ RỦI RO (code đã tính sẵn, AI không đổi số):
 - SL của mọi lệnh = đáy/đỉnh cấu trúc HỆ THỐNG GẦN NHẤT của khung entry (trừ/cộng đệm 0.2 ATR). Trailing cũng theo cấu trúc hệ thống đúng khung entry của setup. Không đặt SL theo số tròn hay theo khung khác.
 - order.risk = rủi ro 1R (giá, % giá vào, số ATR khung vào). targets[].r = bội số R của từng TP. order.trail.level = mức dời SL hiện có. order.sl_tight = SL ngắn hơn 1 ATR (dễ bị quét).
 - Nhận xét R:R: TP cấu trúc gần nhất < 1R, hoặc SL quá ngắn/quá xa là điểm trừ; TP "tham chiếu" chỉ là mốc R, không phải cản thật.
-SIDEWAY (đánh giá bằng điểm, không chỉ bằng RSI): system.sideway.probability_pct là điểm sideway tổng hợp; degree 1 = chỉ khung nhỏ, 2 = khung trung (H4 trở xuống), 3 = khung lớn (D1/H12 trở lên). Khung có score >= 65 là sideway, 45-65 là nghi ngờ. Sideway loại 1: không follow trend, ưu tiên đứng ngoài. Sideway loại 2 (type = loai_2_...): chỉ lên kế hoạch ở biên primary_range, khối lượng nhỏ. Khung co hẹp (contracting) gần phá biên: chờ nến đóng cửa phá biên rồi mới tính.
+SIDEWAY (đánh giá bằng điểm, không chỉ bằng RSI): system.sideway.probability_pct là điểm sideway tổng hợp; degree 1 = chỉ khung nhỏ, 2 = khung trung (H4 trở xuống), 3 = khung lớn (D1/H12 trở lên). Khung có score >= 65 là sideway, 45-65 là nghi ngờ. Sideway loại 1: không follow trend, ưu tiên đứng ngoài. Sideway loại 2 (type = loai_2_...): chỉ lên kế hoạch ở biên primary_range, khối lượng nhỏ. 
+Khung co hẹp (contracting) gần phá biên: chờ nến đóng cửa phá biên rồi mới tính.
+
+TÁCH BẠCH HAI LOẠI CẤU TRÚC (bắt buộc, không được nhập nhằng):
+- "CT hệ thống" = structure + structure_history (3 nến mỗi bên + đóng cửa xuyên EMA21 + biên độ >= 1.5 ATR). "CT thường" = market_structure (pivot 5 nến, BOS/CHoCH). Hai loại có thể khác chiều.
+- Khi viết summary, layers, note, luôn gắn nhãn [HT] hoặc [Thường] trước mỗi nhận định cấu trúc. Không gọi CT thường là CT hệ thống và ngược lại.
+- Xu hướng HỆ THỐNG của một khung chỉ được kết luận từ structure_history.active (dir, confirmed_bars_ago, origin, key_level). Tuyệt đối không suy từ vài nến cuối trong recent_candles: đó chỉ là các nến cuối, lịch sử xa hơn nằm trong structure_history, range_120, ema21_context.
+- struct_compare.agree = false: nói rõ khung đó đang lệch (hệ thống gì, thường gì), ưu tiên hệ thống nhưng hạ độ tin cậy.
+
+ĐỌC LỊCH SỬ NHỊP, KHÔNG CHỈ ẢNH CHỤP HIỆN TẠI:
+- rsi_waves cho biết 3 nhịp RSI gần nhất của từng khung, kể cả nhịp đã kết thúc. Một khung có thể đã mở rộng -> thu hẹp -> cắt lại WMA45 cách đây nhiều nến: đó là nhịp hồi ĐÃ XONG, phải tính vào kịch bản, không được coi là "chưa có nhịp hồi" chỉ vì RSI hiện tại đã quay lại.
+- system.pullback_chain là chuỗi tổng hợp theo chiều xu hướng chính: khung nào đã hồi xong (stage = da_cat_tro_lai_WMA45), khung nhỏ nào đã có CT hệ thống theo xu hướng chính SAU nhịp hồi (main_structure_after_pullback_bars_ago). Đọc pullback_chain.reading trước khi kết luận "chờ hồi".
+- Nếu pullback_chain cho thấy chuỗi đã thành hình mà system.setups rỗng: giải thích vì sao bằng watchlist[].blocking, rows_without_setup và checklist. Không tự nâng thành lệnh.
 `;
 
   const DATA_MEANING = `Ý NGHĨA DỮ LIỆU (tất cả tính trên nến ĐÃ ĐÓNG, giờ UTC; "forming" chỉ để biết giá hiện tại)
@@ -110,7 +122,13 @@ SIDEWAY (đánh giá bằng điểm, không chỉ bằng RSI): system.sideway.pr
 - rsi.three_lines: mo_rong_tang | mo_rong_giam | thu_hep | dan_xen.
 - fib: thoái lui đo theo cấu trúc (3 nến mỗi bên + đóng cửa xuyên EMA21 (râu không tính) + biên độ đủ lớn). major = sóng cấu trúc chính của xu hướng, recent = nhịp cấu trúc gần nhất; retraced_pct = hồi tại giá đóng, max_retraced_pct = râu hồi sâu nhất, levels = 0.382/0.5/0.618/0.786.
 - MN = khung tháng, W3 = 3 tuần, W2 = 2 tuần.
-- recent_candles: [time_utc, o, h, l, c].
+- recent_candles: [time_utc, o, h, l, c], từ H1 trở lên có thêm cột ema21 và rsi.
+- timeframes[tf].structure_history: kind = he_thong. active[] = xu hướng hệ thống còn hiệu lực (dir up/down, confirmed_bars_ago, origin = điểm bắt đầu xu hướng, key_level = mức phá thì xu hướng mất, pivots_since_origin, first_retrace_pct). events[] = 5 sự kiện xác nhận/phá gần nhất của cả hai chiều. active rỗng nghĩa là khung đó KHÔNG có CT hệ thống.
+- timeframes[tf].struct_compare: system / ordinary / agree.
+- timeframes[tf].rsi_waves: rsi_dip_waves = RSI thực rớt xuống dưới cả EMA9 và WMA45 (nhịp hồi của xu hướng tăng; recross = RSI cắt lên lại); rsi_rally_waves = RSI thực vọt lên trên cả hai (nhịp hồi của xu hướng giảm; recross = RSI cắt xuống lại WMA45). Mỗi nhịp: started_bars_ago, peak_spread (độ mở tối đa), narrowed_bars_ago, recross_bars_ago, extreme_rsi, key_zone_intact, stage (dang_mo_rong | dang_thu_hep | da_cat_tro_lai_WMA45). Đơn vị bars_ago là nến của chính khung đó.
+- timeframes[tf].ema21_context: close_above/close_below EMA21 liên tục bao nhiêu nến (streak_bars), độ dốc EMA21 (ATR/10 nến). range_120: biên 120 nến kèm vị trí giá.
+- system.pullback_chain: main_trend, frames[] (stage, started_bars_ago, approx_hours_ago, recross_bars_ago, main_structure_after_pullback_bars_ago, ordinary_follows_main), pullback_finished_tfs, entry_structure_tfs, reading.
+- system.rows_without_setup: các dòng bảng khung không ra setup vì khung xu hướng không có CT hệ thống theo chiều đó. system.watchlist[].blocking: điều kiện đang chặn (bắt buộc xếp trước, "(phụ)" là không bắt buộc).
 - system.setups[].score (0-100: tỉ lệ checklist đạt + hội tụ - phạt ngược xu hướng), confluence (các yếu tố cùng chỉ một vùng), failed_required (số điều kiện bắt buộc còn thiếu). watchlist[].failed_required <= 1 là "gần đạt", trigger_level = mức cần đóng cửa vượt để khung entry hình thành cấu trúc.
 - system.watchlist[] và setups[]: phase (0-5) và phase_label (mat_dieu_kien | cho_hoi | dang_hoi | da_ve_vung | theo_doi_sat | san_sang), next_step = việc kế tiếp cần thấy, trend_wave ('song' = RSI khung lớn còn đúng chiều, 'hoi_nguoc' = RSI khung lớn đã quay ngược khi đang hồi, bình thường nếu chưa phá trọng yếu), entry_ordinary_structure = khung entry đã có cấu trúc thường theo chiều lệnh. status: ready | armed (bước 4, theo dõi sát) | waiting. pullback_basis: 'zone' = giá về trọng yếu/hỗ trợ, 'rsi_expansion' = RSI hồi mở rộng mạnh (không cần chạm trọng yếu). decision_tf có thể là khung trung gian (decision_is_mid_frame = true), là khung lớn nhất có nhịp hồi đủ.
 - timeframes[tf].correction.finished = true: nhịp điều chỉnh đã kết thúc (RSI quay lại trên/dưới WMA45 từ lâu) nhưng vẫn được ghi nhớ.
@@ -130,7 +148,7 @@ ${DATA_MEANING}
 
 NGUYÊN TẮC VIẾT ĐỂ TRADER ĐỌC LÀ HIỂU NGAY
 1. Viết trực diện, mạch lạc, không liệt kê khô cứng lặp lại số máy móc. Đi từ bức tranh lớn xuống điểm kích hoạt cụ thể.
-2. Lấy trạng thái sóng/cấu trúc từ "state"/"structure" (hệ thống) và kết hợp thêm "market_structure" (BOS/CHoCH, HH/HL/LH/LL, dải băng cấu trúc thông thường trên biểu đồ), không tự kết luận ngược lại code.
+2. Lấy trạng thái sóng/cấu trúc từ "state"/"structure"/"structure_history" (hệ thống) và kết hợp thêm "market_structure" (thường). Luôn gắn nhãn [HT]/[Thường]. Dùng rsi_waves và system.pullback_chain để kể lại ĐOẠN VỪA QUA (khung nào đã mở rộng, thu hẹp, cắt lại, khung nhỏ nào đã tạo CT hệ thống), không chỉ mô tả thời điểm hiện tại. Không tự kết luận ngược lại code.
 3. Với TỪNG setup trong system.setups: đọc nến khung quyết định và khung entry, trả về verdict:
    - "take": đủ chất lượng, vào theo kế hoạch.
    - "take_small": vào được nhưng giảm khối lượng (ngược xu hướng lớn, hội tụ ít, gần cản, tin cậy vừa/thấp).
@@ -630,6 +648,9 @@ CÁCH TRAO ĐỔI
     'price_retrace_pct', 'extreme_rsi', 'rsi', 'correction', 'atr14', 'passed', 'checklist', 'confluence', 'fast_move',
     'forming_candle_age_minutes', 'data_freshness', 'spread', 'dist', 'pct', 'atr_mult', 'probability_pct', 'degree', 'adx', 'efficiency', 'width_atr', 'rsi_in_40_60_pct',
     'rsi_wma45_cross_30', 'ema21_cross_20', 'pos_pct',
+    'started_bars_ago', 'peak_spread', 'peak_bars_ago', 'narrowed_bars_ago', 'recross_bars_ago', 'rsi_extreme_real',
+    'confirmed_bars_ago', 'key_bars_ago', 'pivots_since_origin', 'first_retrace_pct', 'streak_bars', 'slope_atr_10',
+    'main_structure_after_pullback_bars_ago', 'approx_hours_ago', 'high_bars_ago', 'low_bars_ago', 'bars',
   ]);
   function knownPrices(snap) {
     const out = [];
