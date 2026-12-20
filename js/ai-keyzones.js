@@ -553,13 +553,18 @@ const AiKeyZones = (function () {
 
   // ===================== GIAO DIỆN =====================
   const CSS = `
-.kz{display:flex;align-items:baseline;gap:4px 10px;flex-wrap:wrap;border-left:3px solid var(--accent-blue);padding:3px 0 3px 8px;margin-bottom:4px;font-size:12px;line-height:1.4}
+.kz{border-left:3px solid var(--accent-blue);margin:0 0 2px;font-size:12px}
 .kz.res{border-left-color:var(--red)} .kz.sup{border-left-color:var(--green)} .kz.inside{border-left-color:var(--yellow)}
-.kz.weak{opacity:.72}
-.kz-band{font-family:var(--font-mono);font-weight:700;font-size:12.5px;white-space:nowrap}
+.kz.weak>summary{opacity:.7}
+.kz>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:6px;padding:2px 6px;line-height:1.3;user-select:none}
+.kz>summary::-webkit-details-marker{display:none}
+.kz>summary::after{content:'›';margin-left:auto;color:var(--text-secondary);font-size:13px;transition:transform .15s}
+.kz[open]>summary::after{transform:rotate(90deg)}
+.kz-band{font-family:var(--font-mono);font-weight:700;font-size:12.5px}
 .kz.res .kz-band{color:var(--red)} .kz.sup .kz-band{color:var(--green)}
-.kz-why{flex:1 1 150px;min-width:0;color:var(--text-secondary);font-size:11.5px}
-.kz-price{display:flex;align-items:center;gap:8px;margin:5px 0;font-size:11px;color:var(--text-secondary)}
+.kz-body{padding:2px 8px 6px 9px;font-size:11.5px;line-height:1.5;color:var(--text-secondary)}
+.kz-body b{color:var(--text-primary);font-weight:600}
+.kz-price{display:flex;align-items:center;gap:8px;margin:4px 0;font-size:11px;color:var(--text-secondary)}
 .kz-price::before,.kz-price::after{content:'';flex:1;border-top:1px dashed var(--border-color)}
 `;
   function injectCss() {
@@ -570,23 +575,40 @@ const AiKeyZones = (function () {
     document.head.appendChild(st);
   }
 
-  // Một dòng: mức giá + ý chính. Chi tiết (điểm, kỳ hạn, trạng thái, nguồn đầy đủ) nằm trong tooltip.
+  // Mặc định mỗi vùng chỉ hiện 1 dòng giá; bấm vào mới mở lý do. Trạng thái mở được nhớ để lần vẽ lại không đóng mất.
+  const OPEN = new Set();
+  const zkey = (z) => `${z.source || 'code'}:${z.role}:${Math.round(z.mid)}`;
+  function toggle(el) {
+    const k = el.getAttribute('data-zk');
+    if (!k) return;
+    if (el.open) OPEN.add(k); else OPEN.delete(k);
+  }
+
   function whyText(z) {
     if (z.note) return z.note;
     const src = (z.sources || []).filter((x) => !/^\+\d+ nguồn/.test(x)).slice(0, 3).join(' + ');
     return z.tags && z.tags.length ? `${src} · ${z.tags[0]}` : src;
   }
-  function tipText(z) {
+
+  function bodyHtml(z) {
     const g = z.grade === 'manh' ? 'mạnh' : z.grade === 'vua' ? 'vừa' : z.grade === 'yeu' ? 'yếu' : '';
-    return [
-      `${z.id} · ${z.role === 'resistance' ? 'kháng cự' : z.role === 'support' ? 'hỗ trợ' : 'giá đang ở vùng'}${z.tier ? ` · ${TIER_TEXT[z.tier]}` : ''}`,
-      z.score !== null && z.score !== undefined ? `${g} ${z.score}/100${z.status ? ` · ${STATUS_TEXT[z.status] || z.status}` : ''}` : 'vùng do trader nêu',
-      z.dist_atr ? `cách giá ${z.dist_atr} ATR D1` : '',
-      ...(z.sources || []),
-      ...(z.tags || []),
-      z.aux && z.aux.length ? `điểm cộng: ${z.aux.join(', ')}` : '',
-      z.stance && z.stance !== 'giu' ? STANCE_TEXT[z.stance] : '',
-    ].filter(Boolean).join('\n');
+    const role = z.role === 'resistance' ? 'kháng cự' : z.role === 'support' ? 'hỗ trợ' : 'giá đang ở vùng';
+    const meta = [
+      `${z.id} · ${role}`,
+      z.tier ? TIER_TEXT[z.tier] : '',
+      z.score !== null && z.score !== undefined ? `${g} ${z.score}/100` : 'vùng do trader nêu',
+      z.status ? STATUS_TEXT[z.status] || z.status : '',
+      z.dist_atr ? `cách ${z.dist_atr} ATR D1` : '',
+    ].filter(Boolean).join(' · ');
+    const lines = [
+      z.note ? `<div><b>${esc(z.note)}</b></div>` : '',
+      `<div>${esc(meta)}</div>`,
+      (z.sources || []).length ? `<div>Nguồn: ${(z.sources || []).map(esc).join('; ')}</div>` : '',
+      (z.tags || []).length ? `<div>${(z.tags || []).map(esc).join('; ')}</div>` : '',
+      z.aux && z.aux.length ? `<div>Điểm cộng: ${z.aux.map(esc).join(', ')}</div>` : '',
+      z.stance && z.stance !== 'giu' ? `<div><b>${esc(STANCE_TEXT[z.stance])}</b></div>` : '',
+    ];
+    return lines.filter(Boolean).join('');
   }
 
   function renderHtml(kz, opts) {
@@ -594,10 +616,13 @@ const AiKeyZones = (function () {
     const items = (kz && kz.items) || [];
     if (!items.length) return '';
     const cls = (z) => (z.role === 'resistance' ? 'res' : z.role === 'support' ? 'sup' : 'inside');
-    const row = (z) => `<div class="kz ${cls(z)}${z.grade === 'yeu' ? ' weak' : ''}" title="${esc(tipText(z))}">
-      <span class="kz-band">${z.lo === z.hi ? esc(z.lo) : `${esc(z.lo)} – ${esc(z.hi)}`}</span>
-      <span class="kz-why">${esc(whyText(z))}</span>
-    </div>`;
+    const row = (z) => {
+      const k = zkey(z);
+      return `<details class="kz ${cls(z)}${z.grade === 'yeu' ? ' weak' : ''}" data-zk="${esc(k)}" ontoggle="AiKeyZones.toggle(this)"${OPEN.has(k) ? ' open' : ''}>
+      <summary><span class="kz-band">${z.lo === z.hi ? esc(z.lo) : `${esc(z.lo)} – ${esc(z.hi)}`}</span></summary>
+      <div class="kz-body">${bodyHtml(z)}</div>
+    </details>`;
+    };
     const above = items.filter((z) => z.mid > kz.price);
     const below = items.filter((z) => z.mid <= kz.price);
     return `<div class="ai-sec">Vùng giá trọng yếu${(opts && opts.mark) || ''}</div>
@@ -606,5 +631,5 @@ const AiKeyZones = (function () {
       ${below.map(row).join('')}`;
   }
 
-  return { build, finalize, applyUpdate, parseTraderZones, toLevels, renderHtml, CFG, _test: { srChannels, pivotsOf, auxLevels, reaction, overlap } };
+  return { build, finalize, applyUpdate, parseTraderZones, toLevels, renderHtml, toggle, CFG, _test: { srChannels, pivotsOf, auxLevels, reaction, overlap } };
 })();
