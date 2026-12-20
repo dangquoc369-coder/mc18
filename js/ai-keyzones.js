@@ -553,16 +553,14 @@ const AiKeyZones = (function () {
 
   // ===================== GIAO DIỆN =====================
   const CSS = `
-.kz{border:1px solid var(--border-color);border-left:3px solid var(--accent-blue);border-radius:var(--radius-sm);padding:6px 9px;margin-bottom:6px;font-size:12px;line-height:1.45;background:var(--bg-elevated)}
+.kz{display:flex;align-items:baseline;gap:4px 10px;flex-wrap:wrap;border-left:3px solid var(--accent-blue);padding:3px 0 3px 8px;margin-bottom:4px;font-size:12px;line-height:1.4}
 .kz.res{border-left-color:var(--red)} .kz.sup{border-left-color:var(--green)} .kz.inside{border-left-color:var(--yellow)}
-.kz-top{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:3px}
-.kz-band{font-family:var(--font-mono);font-weight:700;font-size:12.5px}
+.kz.weak{opacity:.72}
+.kz-band{font-family:var(--font-mono);font-weight:700;font-size:12.5px;white-space:nowrap}
 .kz.res .kz-band{color:var(--red)} .kz.sup .kz-band{color:var(--green)}
-.kz-src{display:flex;flex-wrap:wrap;gap:4px;margin:3px 0}
-.kz-src .ai-chip{font-size:10.5px}
-.kz-price{display:flex;align-items:center;gap:8px;margin:6px 0;font-size:11px;color:var(--text-secondary)}
+.kz-why{flex:1 1 150px;min-width:0;color:var(--text-secondary);font-size:11.5px}
+.kz-price{display:flex;align-items:center;gap:8px;margin:5px 0;font-size:11px;color:var(--text-secondary)}
 .kz-price::before,.kz-price::after{content:'';flex:1;border-top:1px dashed var(--border-color)}
-.kz-note{font-size:11.5px;margin-top:3px}
 `;
   function injectCss() {
     if (typeof document === 'undefined' || document.getElementById('ai-keyzones-css')) return;
@@ -572,32 +570,40 @@ const AiKeyZones = (function () {
     document.head.appendChild(st);
   }
 
+  // Một dòng: mức giá + ý chính. Chi tiết (điểm, kỳ hạn, trạng thái, nguồn đầy đủ) nằm trong tooltip.
+  function whyText(z) {
+    if (z.note) return z.note;
+    const src = (z.sources || []).filter((x) => !/^\+\d+ nguồn/.test(x)).slice(0, 3).join(' + ');
+    return z.tags && z.tags.length ? `${src} · ${z.tags[0]}` : src;
+  }
+  function tipText(z) {
+    const g = z.grade === 'manh' ? 'mạnh' : z.grade === 'vua' ? 'vừa' : z.grade === 'yeu' ? 'yếu' : '';
+    return [
+      `${z.id} · ${z.role === 'resistance' ? 'kháng cự' : z.role === 'support' ? 'hỗ trợ' : 'giá đang ở vùng'}${z.tier ? ` · ${TIER_TEXT[z.tier]}` : ''}`,
+      z.score !== null && z.score !== undefined ? `${g} ${z.score}/100${z.status ? ` · ${STATUS_TEXT[z.status] || z.status}` : ''}` : 'vùng do trader nêu',
+      z.dist_atr ? `cách giá ${z.dist_atr} ATR D1` : '',
+      ...(z.sources || []),
+      ...(z.tags || []),
+      z.aux && z.aux.length ? `điểm cộng: ${z.aux.join(', ')}` : '',
+      z.stance && z.stance !== 'giu' ? STANCE_TEXT[z.stance] : '',
+    ].filter(Boolean).join('\n');
+  }
+
   function renderHtml(kz, opts) {
     injectCss();
     const items = (kz && kz.items) || [];
     if (!items.length) return '';
     const cls = (z) => (z.role === 'resistance' ? 'res' : z.role === 'support' ? 'sup' : 'inside');
-    const card = (z) => `<div class="kz ${cls(z)}">
-      <div class="kz-top">
-        <span class="kz-band">${z.lo === z.hi ? esc(z.lo) : `${esc(z.lo)} – ${esc(z.hi)}`}</span>
-        <span class="ai-chip">${esc(z.id)} · ${z.role === 'resistance' ? 'kháng cự' : z.role === 'support' ? 'hỗ trợ' : 'giá đang ở vùng'}</span>
-        ${z.tier ? `<span class="ai-chip">${esc(TIER_TEXT[z.tier])}</span>` : ''}
-        ${z.score !== null ? `<span class="ai-chip">${z.grade === 'manh' ? 'mạnh' : z.grade === 'vua' ? 'vừa' : 'yếu'} ${esc(z.score)}</span>` : ''}
-        ${z.status ? `<span class="ai-chip">${esc(STATUS_TEXT[z.status] || z.status)}</span>` : ''}
-        ${z.source === 'trader' ? '<span class="ai-chip ai-collab">Trader</span>' : ''}
-        <span class="ms-muted">${z.dist_atr ? `cách ${esc(z.dist_atr)} ATR D1` : ''}${z.width_atr ? ` · rộng ${esc(z.width_atr)}` : ''}</span>
-      </div>
-      <div class="kz-src">${(z.sources || []).map((s) => `<span class="ai-chip">${esc(s)}</span>`).join('')}</div>
-      ${(z.tags || []).concat(z.aux && z.aux.length ? [`điểm cộng: ${z.aux.join(', ')}`] : []).map((t) => `<div class="ms-muted">• ${esc(t)}</div>`).join('')}
-      ${z.stance && z.stance !== 'giu' ? `<div class="ms-muted"><b>${esc(STANCE_TEXT[z.stance])}</b></div>` : ''}
-      ${z.note ? `<div class="kz-note">${esc(z.note)}</div>` : ''}
+    const row = (z) => `<div class="kz ${cls(z)}${z.grade === 'yeu' ? ' weak' : ''}" title="${esc(tipText(z))}">
+      <span class="kz-band">${z.lo === z.hi ? esc(z.lo) : `${esc(z.lo)} – ${esc(z.hi)}`}</span>
+      <span class="kz-why">${esc(whyText(z))}</span>
     </div>`;
     const above = items.filter((z) => z.mid > kz.price);
     const below = items.filter((z) => z.mid <= kz.price);
     return `<div class="ai-sec">Vùng giá trọng yếu${(opts && opts.mark) || ''}</div>
-      ${above.map(card).join('')}
+      ${above.map(row).join('')}
       <div class="kz-price">giá hiện tại ${esc(kz.price)}</div>
-      ${below.map(card).join('')}`;
+      ${below.map(row).join('')}`;
   }
 
   return { build, finalize, applyUpdate, parseTraderZones, toLevels, renderHtml, CFG, _test: { srChannels, pivotsOf, auxLevels, reaction, overlap } };
