@@ -1621,16 +1621,26 @@ function evaluateRow(A, row, dir, mode, price, px, opt = {}) {
       : null;
 
     const A = {};
+    const closedByTf = {};
     const timeframes = {};
     mode.tfs.forEach((tf) => {
       const d = data[tf];
       if (!d.candles) { timeframes[tf] = { tf, error: 'không đủ nến' }; return; }
       const closedTf = d.candles.slice(0, -1);
+      closedByTf[tf] = closedTf;
       A[tf] = analyzeBoth(closedTf);
       const ord = readOrdinaryStructure(closedTf, px);
       A[tf].ordTrend = ord ? ord.trend : 'none'; // 'up' | 'down' | 'none'
       timeframes[tf] = snapshotTF(tf, d.candles, { analysis: A[tf], bars: TF[tf].bars, derived: d.derived, ordinary: ord });
     });
+
+    const system = evaluateSystem(A, 'ALL', price, px);
+    const refLv = referenceLevels(data.D1 && data.D1.candles, px, off);
+    try {
+      system.key_zones = typeof AiKeyZones !== 'undefined'
+        ? AiKeyZones.build({ symbol, price, px, timeframes, closed: closedByTf, ref: refLv })
+        : null;
+    } catch (e) { console.warn('[AI] key_zones lỗi', e); system.key_zones = null; }
 
     return {
       symbol,
@@ -1640,8 +1650,8 @@ function evaluateRow(A, row, dir, mode, price, px, opt = {}) {
       current_price: price,
       data_freshness: { fastest_timeframe: fastest, forming_candle_age_minutes: age },
       missing_timeframes: missing,
-      reference_levels: referenceLevels(data.D1 && data.D1.candles, px, off),
-      system: evaluateSystem(A, 'ALL', price, px),
+      reference_levels: refLv,
+      system,
       timeframes,
     };
   }

@@ -138,6 +138,7 @@ TÁCH BẠCH HAI LOẠI CẤU TRÚC (bắt buộc, không được nhập nhằn
 - timeframes[tf].sideway: score 0-100 (ADX, hiệu suất giá, RSI trong 40-60, RSI cắt WMA45, giá cắt EMA21, biên độ/ATR, độ dốc EMA21, chưa có cấu trúc), label sideway | nghi_ngo | co_xu_huong, range (biên 20 nến, pos_pct = vị trí giá trong biên), contracting, reasons.
 - system.sideway: probability_pct, degree/label, type, frames[], suspect[], primary_range.
 - system.setups[].order: risk {dist, pct, atr_mult}, sl_basis, sl_tight, targets[{price, r, pct, kind}], trail {tf, level}. system.watchlist[].preview: dự kiến entry/SL/risk/targets khi setup chưa đủ điều kiện (SL dự đoán theo đáy nhịp hồi khung entry).
+- system.key_zones: VÙNG GIÁ TRỌNG YẾU do code tính, dạng dải. atr_d1, support[], resistance[], inside[] (vùng đang chứa giá). Mỗi vùng: id (S1.. gần giá nhất trước, R1.., I1), lo-hi (dải; lo = hi là một mốc giá), mid, tier (ngan | trung | dai = kỳ hạn của vùng), score 0-100 và grade (manh >= 55, vua >= 35, yeu), status (moi = chưa bị thử | da_thu = đã thử còn giữ | mon = bị thử nhiều | dang_test = giá đang ở vùng | vua_dao_vai_tro), touches_d1, rejects_d1, confluence_n (số nhóm nguồn độc lập cùng chỉ vùng), dist_atr (cách giá bao nhiêu ATR D1), sources (cấu trúc hệ thống, Fibo, biên sideway, CT thường, ngày/tuần trước, kênh S/R, đỉnh/đáy bằng nhau), tags (đảo vai trò, thanh khoản), aux (EMA200, Keltner50, số tròn: chỉ là điểm cộng).
 `;
 
   const DAILY_PROMPT = `Bạn là trợ lý phân tích cho một trader dùng hệ thống follow xu hướng đa khung thời gian. Nhiệm vụ: lập bản NHẬN ĐỊNH & KẾ HOẠCH HÀNG NGÀY thống nhất từ khung lớn (MN, W3, W2, W1, D3, D1) xuống khung trung (H12..H2) và khung vào lệnh (H1..M5) từ JSON đã tính sẵn.
@@ -164,6 +165,7 @@ NGUYÊN TẮC VIẾT ĐỂ TRADER ĐỌC LÀ HIỂU NGAY
 11. So với lần trước: nói kịch bản/mức giá nào đã kích hoạt, còn hiệu lực hay đã vô hiệu (ghi trong changes_vs_previous).
 12. Với từng setup: nhận xét thêm chất lượng R:R dựa trên order.risk và targets[].r có sẵn, không sửa số.
 13. Sideway: đọc system.sideway và timeframes[tf].sideway; nếu degree >= 2 thì thiên về đứng ngoài hoặc chỉ trade biên với khối lượng nhỏ; nêu biên primary_range và điều kiện phá biên.
+14. Vùng giá trọng yếu: CHỈ dùng system.key_zones. Không thêm, không sửa lo/hi. Với từng vùng đáng chú ý trả về zone_reviews theo id: stance = "giu" | "nang" (nâng hạng: hội tụ khung lớn, chưa bị thử, khớp kịch bản hôm nay) | "ha" (hạ hạng: bị thử nhiều, ít ý nghĩa với kịch bản) | "theo_doi" | "de_doa" (đang bị đe doạ phá); note tối đa 1 câu nói vì sao vùng quan trọng với kịch bản hôm nay. Không cần review vùng không đáng chú ý. Vùng nào gắn với kịch bản/setup thì nhắc id trong note.
 
 ĐỊNH DẠNG TRẢ VỀ: CHỈ một JSON hợp lệ, không markdown:
 {
@@ -180,12 +182,12 @@ NGUYÊN TẮC VIẾT ĐỂ TRADER ĐỌC LÀ HIỂU NGAY
  "timeframes": { "W2": "1 câu ngắn nếu cần ghi chú mức/nến đáng chú ý (chỉ điền các khung đáng chú ý)" },
  "setup_reviews": [{"id": "id trong system.setups", "verdict": "take" | "take_small" | "wait", "confidence": "cao" | "vừa" | "thấp", "note": "lý do", "exit_early_if": "dấu hiệu thoát sớm"}],
  "waiting_for": ["điều kiện cụ thể cần thấy tiếp theo"],
- "key_levels": { "support": [{"price": số, "why": "nguồn"}], "resistance": [{"price": số, "why": "nguồn"}] },
+ "zone_reviews": [{"id": "id trong system.key_zones", "stance": "giu" | "nang" | "ha" | "theo_doi" | "de_doa", "note": "1 câu"}],
  "scenarios": [{"name": "...", "direction": "bull" | "bear", "condition": "nếu ...", "target": "...", "invalidation": "..."}],
  "risks": ["..."],
  "changes_vs_previous": "khác gì so với lần trước, hoặc 'không có nhận định trước'"
 }
-Tối đa 3 mức mỗi phía, 3 điều đang chờ, 3 kịch bản, 3 rủi ro.`;
+Tối đa 6 zone_reviews, 3 điều đang chờ, 3 kịch bản, 3 rủi ro.`;
 
   const CHAT_PROMPT = `Bạn là bạn cùng bàn kịch bản của một trader giao dịch tuỳ ý theo xu hướng đa khung. Trader đưa ra nhận định; bạn suy nghĩ CÙNG họ như một trader giàu kinh nghiệm hiểu đúng phương pháp này, vừa phản biện trung thực vừa hợp nhất những góc nhìn xác đáng vào bản "Hàng ngày" để nhận định Hàng ngày là kết quả chung của cả AI và con người.
 
@@ -211,6 +213,7 @@ CÁCH TRAO ĐỔI
 - Khi (và CHỈ KHI) cuộc trao đổi đem lại ý tưởng/tinh chỉnh PHÙ HỢP với hệ thống và được dữ liệu ủng hộ (ví dụ: bổ sung vùng base/trọng yếu/fib hợp lệ trên W2/W1/D1, thống nhất kịch bản nhiều bước rõ ràng, tinh chỉnh điều kiện kích hoạt/vô hiệu hoá, bổ sung kịch bản bắt hồi có kiểm soát rủi ro, hoặc hiệu chỉnh nhận định chưa sát trong current_daily_plan), hãy điền object "daily_update" với "should_update": true để tự động cập nhật ngay vào nhận định Hàng ngày.
 - KHÔNG cập nhật (đặt "daily_update": null) nếu: trader chỉ hỏi giải thích/kiến thức, ý tưởng của trader sai cấu trúc/trái dữ liệu và bị bác bỏ, hoặc không có nội dung mới cần sửa so với current_daily_plan.
 - Trong "daily_update", viết mạch lạc, dễ hiểu như một bản kế hoạch Hàng ngày hoàn chỉnh (kết hợp góc nhìn hệ thống của AI và phần hợp lý của trader), để null ở các trường không cần thay đổi (riêng trường hợp current_daily_plan đang null thì cần điền đủ summary, day_plan, layers và các mục liên quan).
+- Vùng giá: vùng trader nêu mà trùng một vùng trong system.key_zones thì dùng zone_notes (stance "nang", note nêu lý do). Chỉ dùng trader_zones khi vùng hợp lệ về cấu trúc nhưng code chưa có; low/high phải là giá trader đã nêu hoặc có trong dữ liệu, dải không quá 1.8 ATR D1 (lo = hi nếu là một mốc giá). Không sửa lo/hi của vùng code.
 - "collab_note": 1 câu súc tích ghi nhớ điểm thống nhất quan trọng nhất giữa AI và trader để các lần cập nhật Hàng ngày sau tiếp tục kế thừa chừng nào giá chưa vô hiệu hoá.
 - Viết các trường của daily_update bằng MỘT giọng văn chuyên nghiệp, khách quan như chính bản Hàng ngày: không viết "trader nói", "theo trao đổi", "AI và trader". Hợp nhất ý đã xác nhận vào đúng chỗ của nó thay vì thêm đoạn mới, không lặp điều current_daily_plan đã có, giữ độ dài tương đương. "reason" tối đa 12 từ, như nhật ký chỉnh sửa.
 
@@ -228,10 +231,8 @@ CÁCH TRAO ĐỔI
    "layers": {"macro": "... hoặc null", "swing": "... hoặc null", "entry": "... hoặc null"} hoặc null,
    "timeframes": {"W2": "ghi chú thêm cho khung nào cần sửa"} hoặc null,
    "waiting_for": ["tối đa 3 điều kiện chờ"] hoặc null,
-   "key_levels": {
-     "support": [{"price": số, "why": "nguồn"}] hoặc null,
-     "resistance": [{"price": số, "why": "nguồn"}] hoặc null
-   } hoặc null,
+   "zone_notes": [{"id": "id trong system.key_zones", "stance": "giu" | "nang" | "ha" | "theo_doi" | "de_doa", "note": "1 câu"}] hoặc null,
+   "trader_zones": [{"low": số, "high": số, "why": "nguồn"}] hoặc null,
    "scenarios": [{"name": "...", "direction": "bull" | "bear", "condition": "nếu ...", "target": "...", "invalidation": "..."}] hoặc null,
    "risks": ["tối đa 3 rủi ro"] hoặc null
  }
@@ -632,7 +633,7 @@ CÁCH TRAO ĐỔI
     const nowVn = new Date(Date.now() + 7 * HOUR).toISOString().slice(0, 16).replace('T', ' ');
     const user = `Giờ Việt Nam hiện tại: ${nowVn} (UTC+7).\n\nSỐ LIỆU:\n${JSON.stringify(snapshot)}${prevText}${collabText}`;
     const text = await geminiGenerate([{ role: 'user', parts: [{ text: user }] }], 'D');
-    return parseResult(text, snapshot, notes.map((n) => n.note).join(' '));
+    return parseResult(text, snapshot, notes.map((n) => n.note).join(' '), prev ? prev.result : null);
   }
 
   const arr = (v) => (Array.isArray(v) ? v : []);
@@ -651,6 +652,7 @@ CÁCH TRAO ĐỔI
     'started_bars_ago', 'peak_spread', 'peak_bars_ago', 'narrowed_bars_ago', 'recross_bars_ago', 'rsi_extreme_real',
     'confirmed_bars_ago', 'key_bars_ago', 'pivots_since_origin', 'first_retrace_pct', 'streak_bars', 'slope_atr_10',
     'main_structure_after_pullback_bars_ago', 'approx_hours_ago', 'high_bars_ago', 'low_bars_ago', 'bars',
+    'dist_atr', 'confluence_n', 'touches_d1', 'rejects_d1', 'base_score', 'atr_d1',
   ]);
   function knownPrices(snap) {
     const out = [];
@@ -751,7 +753,7 @@ CÁCH TRAO ĐỔI
       .filter((s) => s.name || s.condition);
   }
 
-  function parseResult(text, snap, extraText) {
+  function parseResult(text, snap, extraText, prevResult) {
     const obj = parseJsonObj(text);
     if (!obj || typeof obj !== 'object') throw new Error('Không đọc được JSON từ Gemini (có thể bị cắt giữa chừng).');
 
@@ -766,6 +768,9 @@ CÁCH TRAO ĐỔI
     const L = obj.layers && typeof obj.layers === 'object' ? obj.layers : {};
     const age = snap.data_freshness ? snap.data_freshness.forming_candle_age_minutes : null;
     const stale = age !== null && age > STALE_MIN;
+    const kz = typeof AiKeyZones !== 'undefined'
+      ? AiKeyZones.finalize(snap.system.key_zones, obj.zone_reviews, prevResult && prevResult.key_zones, snap.current_price)
+      : null;
     return {
       v: RESULT_VERSION,
       bias: snap.system.bias, // do code quyết định (W1)
@@ -792,7 +797,8 @@ CÁCH TRAO ĐỔI
       orders: buildOrders(snap, obj.setup_reviews, stale),
       watchlist: snap.system.watchlist,
       waiting_for: arr(obj.waiting_for).slice(0, 3).map(str),
-      key_levels: {
+      key_zones: kz, // vùng dải do code quyết định, AI chỉ nhận xét theo id
+      key_levels: kz ? AiKeyZones.toLevels(kz) : {
         support: parseLevels(obj.key_levels && obj.key_levels.support, known),
         resistance: parseLevels(obj.key_levels && obj.key_levels.resistance, known),
       },
@@ -1044,8 +1050,11 @@ if (settings.notify && typeof NotificationsModule !== 'undefined') {
       });
       if (Object.keys(l).length) layers = l;
     }
-    const sup = raw.key_levels && Array.isArray(raw.key_levels.support) ? parseLevels(raw.key_levels.support, known) : null;
-    const res = raw.key_levels && Array.isArray(raw.key_levels.resistance) ? parseLevels(raw.key_levels.resistance, known) : null;
+    const zoneNotes = Array.isArray(raw.zone_notes) && raw.zone_notes.length ? raw.zone_notes.slice(0, 6) : null;
+    const traders = Array.isArray(raw.trader_zones) && typeof AiKeyZones !== 'undefined'
+      ? AiKeyZones.parseTraderZones(raw.trader_zones, known)
+      : null;
+    const hasZones = !!((zoneNotes && zoneNotes.length) || (traders && traders.length));
     const waiting = Array.isArray(raw.waiting_for) ? raw.waiting_for.slice(0, 3).map(str).filter(Boolean) : null;
     const scenarios = Array.isArray(raw.scenarios) ? parseScenarios(raw.scenarios) : null;
     const risks = Array.isArray(raw.risks) ? raw.risks.slice(0, 3).map(str).filter(Boolean) : null;
@@ -1054,7 +1063,7 @@ if (settings.notify && typeof NotificationsModule !== 'undefined') {
       : null;
     const summary = str(raw.summary).trim() || null;
     const dayPlan = str(raw.day_plan).trim() || null;
-    const hasContent = summary || dayPlan || layers || Object.keys(tfs).length || waiting || sup || res || scenarios || risks || conf !== null;
+    const hasContent = summary || dayPlan || layers || Object.keys(tfs).length || waiting || hasZones || scenarios || risks || conf !== null;
     if (!hasContent) return null;
     return {
       should_update: true,
@@ -1066,7 +1075,8 @@ if (settings.notify && typeof NotificationsModule !== 'undefined') {
       layers,
       timeframes: Object.keys(tfs).length ? tfs : null,
       waiting_for: waiting,
-      key_levels: sup || res ? { support: sup, resistance: res } : null,
+      zone_notes: zoneNotes,
+      trader_zones: traders && traders.length ? traders : null,
       scenarios,
       risks,
     };
@@ -1179,9 +1189,12 @@ function applyDailyUpdate(id, upd, snap, plans) {
       });
     }
     if (upd.waiting_for && upd.waiting_for.length) nextResult.waiting_for = upd.waiting_for;
-    if (upd.key_levels) {
-      if (upd.key_levels.support) nextResult.key_levels.support = upd.key_levels.support;
-      if (upd.key_levels.resistance) nextResult.key_levels.resistance = upd.key_levels.resistance;
+    if (typeof AiKeyZones !== 'undefined' && snap.system && snap.system.key_zones) {
+      // làm mới vùng theo snapshot hiện tại, kế thừa nhận xét cũ, rồi áp nhận xét/vùng trader từ trao đổi
+      let kz = AiKeyZones.finalize(snap.system.key_zones, [], prev && prev.result.key_zones, snap.current_price);
+      kz = AiKeyZones.applyUpdate(kz, upd.zone_notes, upd.trader_zones);
+      nextResult.key_zones = kz;
+      nextResult.key_levels = AiKeyZones.toLevels(kz);
     }
     if (upd.scenarios && upd.scenarios.length) nextResult.scenarios = upd.scenarios;
     if (upd.risks && upd.risks.length) nextResult.risks = upd.risks;
@@ -1193,7 +1206,7 @@ function applyDailyUpdate(id, upd, snap, plans) {
     if (upd.summary) touchedNow.push('summary');
     if (upd.day_plan) touchedNow.push('day_plan');
     if (upd.layers || upd.timeframes) touchedNow.push('layers');
-    if (upd.key_levels) touchedNow.push('key_levels');
+    if ((upd.zone_notes && upd.zone_notes.length) || (upd.trader_zones && upd.trader_zones.length)) touchedNow.push('key_levels');
     if (upd.scenarios && upd.scenarios.length) touchedNow.push('scenarios');
     if (upd.risks && upd.risks.length) touchedNow.push('risks');
     if (agreedSetups.size || (upd.waiting_for && upd.waiting_for.length)) touchedNow.push('orders');
@@ -1676,11 +1689,13 @@ function applyDailyUpdate(id, upd, snap, plans) {
           (s) => `<div class="ai-sc ${s.direction}"><b>${esc(s.name)}</b><br>${esc(s.condition)}<br><span class="ms-muted">Mục tiêu: ${esc(s.target)} · Vô hiệu: ${esc(s.invalidation)}</span></div>`
         )
         .join('')}
-      <div class="ai-sec">Vùng giá trọng yếu${mark(r, 'key_levels')}</div>
+      ${r.key_zones && r.key_zones.items && r.key_zones.items.length && typeof AiKeyZones !== 'undefined'
+        ? AiKeyZones.renderHtml(r.key_zones, { mark: mark(r, 'key_levels') })
+        : `<div class="ai-sec">Vùng giá trọng yếu${mark(r, 'key_levels')}</div>
       <div class="ai-levels-grid">
         <div class="ai-levels-col"><b>Hỗ trợ</b>${lv(r.key_levels && r.key_levels.support, 'sup')}</div>
         <div class="ai-levels-col"><b>Kháng cự</b>${lv(r.key_levels && r.key_levels.resistance, 'res')}</div>
-      </div>
+      </div>`}
       ${renderLayersHtml(r, e)}
       ${r.risks && r.risks.length ? `<div class="ai-sec">Rủi ro cần lưu ý${mark(r, 'risks')}</div>${r.risks.map((x) => `<div class="ai-p">• ${esc(x)}</div>`).join('')}` : ''}
       ${r.changes_vs_previous ? `<div class="ai-sec">Thay đổi so với lần trước</div><div class="ai-p">${esc(r.changes_vs_previous)}</div>` : ''}
@@ -1929,6 +1944,7 @@ function applyDailyUpdate(id, upd, snap, plans) {
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();
 
+  
   return {
     runNow: () => runDue(true),
     setActive,
