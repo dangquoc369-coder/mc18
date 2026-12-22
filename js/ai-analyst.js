@@ -138,7 +138,7 @@ TÁCH BẠCH HAI LOẠI CẤU TRÚC (bắt buộc, không được nhập nhằn
 - timeframes[tf].sideway: score 0-100 (ADX, hiệu suất giá, RSI trong 40-60, RSI cắt WMA45, giá cắt EMA21, biên độ/ATR, độ dốc EMA21, chưa có cấu trúc), label sideway | nghi_ngo | co_xu_huong, range (biên 20 nến, pos_pct = vị trí giá trong biên), contracting, reasons.
 - system.sideway: probability_pct, degree/label, type, frames[], suspect[], primary_range.
 - system.setups[].order: risk {dist, pct, atr_mult}, sl_basis, sl_tight, targets[{price, r, pct, kind}], trail {tf, level}. system.watchlist[].preview: dự kiến entry/SL/risk/targets khi setup chưa đủ điều kiện (SL dự đoán theo đáy nhịp hồi khung entry).
-- system.key_zones: VÙNG GIÁ TRỌNG YẾU do code tính, dạng dải. atr_d1, support[], resistance[], inside[] (vùng đang chứa giá). Mỗi vùng: id (S1.. gần giá nhất trước, R1.., I1), lo-hi (dải; lo = hi là một mốc giá), mid, tier (ngan | trung | dai = kỳ hạn của vùng), score 0-100 và grade (manh >= 55, vua >= 35, yeu), status (moi = chưa bị thử | da_thu = đã thử còn giữ | mon = bị thử nhiều | dang_test = giá đang ở vùng | vua_dao_vai_tro), touches_d1, rejects_d1, confluence_n (số nhóm nguồn độc lập cùng chỉ vùng), dist_atr (cách giá bao nhiêu ATR D1), sources (cấu trúc hệ thống, Fibo, biên sideway, CT thường, ngày/tuần trước, kênh S/R, đỉnh/đáy bằng nhau), tags (đảo vai trò, thanh khoản), aux (EMA200, Keltner50, số tròn: chỉ là điểm cộng).
+- system.key_zones: MỐC KHÁNG CỰ/HỖ TRỢ do code tính, mỗi mốc là MỘT giá đỉnh/đáy cấu trúc. atr_d1, support[], resistance[], inside[] (vùng đang chứa giá). Mỗi vùng: id (S1.. gần giá nhất trước, R1.., I1), lo = hi = mid (giá mốc), anchor (đỉnh/đáy được chọn), tier (ngan | trung | dai = kỳ hạn của vùng), score 0-100 và grade (manh >= 55, vua >= 35, yeu), status (moi = chưa bị thử | da_thu = đã thử còn giữ | mon = bị thử nhiều | dang_test = giá đang ở vùng | vua_dao_vai_tro), touches_d1, rejects_d1, confluence_n (số nhóm nguồn độc lập cùng chỉ vùng), dist_atr (cách giá bao nhiêu ATR D1), sources (cấu trúc hệ thống, Fibo, biên sideway, CT thường, ngày/tuần trước, kênh S/R, đỉnh/đáy bằng nhau), tags (đảo vai trò, thanh khoản), aux (EMA200, Keltner50, số tròn: chỉ là điểm cộng).
 `;
 
   const DAILY_PROMPT = `Bạn là trợ lý phân tích cho một trader dùng hệ thống follow xu hướng đa khung thời gian. Nhiệm vụ: lập bản NHẬN ĐỊNH & KẾ HOẠCH HÀNG NGÀY thống nhất từ khung lớn (MN, W3, W2, W1, D3, D1) xuống khung trung (H12..H2) và khung vào lệnh (H1..M5) từ JSON đã tính sẵn.
@@ -165,7 +165,7 @@ NGUYÊN TẮC VIẾT ĐỂ TRADER ĐỌC LÀ HIỂU NGAY
 11. So với lần trước: nói kịch bản/mức giá nào đã kích hoạt, còn hiệu lực hay đã vô hiệu (ghi trong changes_vs_previous).
 12. Với từng setup: nhận xét thêm chất lượng R:R dựa trên order.risk và targets[].r có sẵn, không sửa số.
 13. Sideway: đọc system.sideway và timeframes[tf].sideway; nếu degree >= 2 thì thiên về đứng ngoài hoặc chỉ trade biên với khối lượng nhỏ; nêu biên primary_range và điều kiện phá biên.
-14. Vùng giá trọng yếu: CHỈ dùng system.key_zones. Không thêm, không sửa lo/hi. Với từng vùng đáng chú ý trả về zone_reviews theo id: stance = "giu" | "nang" (nâng hạng: hội tụ khung lớn, chưa bị thử, khớp kịch bản hôm nay) | "ha" (hạ hạng: bị thử nhiều, ít ý nghĩa với kịch bản) | "theo_doi" | "de_doa" (đang bị đe doạ phá); note tối đa 1 câu nói vì sao vùng quan trọng với kịch bản hôm nay. Không cần review vùng không đáng chú ý. Vùng nào gắn với kịch bản/setup thì nhắc id trong note.
+14. Mốc kháng cự/hỗ trợ: CHỈ dùng system.key_zones, mỗi mốc là một giá, không viết thành dải. Không thêm, không sửa giá. Với từng vùng đáng chú ý trả về zone_reviews theo id: stance = "giu" | "nang" (nâng hạng: hội tụ khung lớn, chưa bị thử, khớp kịch bản hôm nay) | "ha" (hạ hạng: bị thử nhiều, ít ý nghĩa với kịch bản) | "theo_doi" | "de_doa" (đang bị đe doạ phá); note tối đa 1 câu nói vì sao vùng quan trọng với kịch bản hôm nay. Không cần review vùng không đáng chú ý. Vùng nào gắn với kịch bản/setup thì nhắc id trong note.
 
 ĐỊNH DẠNG TRẢ VỀ: CHỈ một JSON hợp lệ, không markdown:
 {
@@ -213,7 +213,7 @@ CÁCH TRAO ĐỔI
 - Khi (và CHỈ KHI) cuộc trao đổi đem lại ý tưởng/tinh chỉnh PHÙ HỢP với hệ thống và được dữ liệu ủng hộ (ví dụ: bổ sung vùng base/trọng yếu/fib hợp lệ trên W2/W1/D1, thống nhất kịch bản nhiều bước rõ ràng, tinh chỉnh điều kiện kích hoạt/vô hiệu hoá, bổ sung kịch bản bắt hồi có kiểm soát rủi ro, hoặc hiệu chỉnh nhận định chưa sát trong current_daily_plan), hãy điền object "daily_update" với "should_update": true để tự động cập nhật ngay vào nhận định Hàng ngày.
 - KHÔNG cập nhật (đặt "daily_update": null) nếu: trader chỉ hỏi giải thích/kiến thức, ý tưởng của trader sai cấu trúc/trái dữ liệu và bị bác bỏ, hoặc không có nội dung mới cần sửa so với current_daily_plan.
 - Trong "daily_update", viết mạch lạc, dễ hiểu như một bản kế hoạch Hàng ngày hoàn chỉnh (kết hợp góc nhìn hệ thống của AI và phần hợp lý của trader), để null ở các trường không cần thay đổi (riêng trường hợp current_daily_plan đang null thì cần điền đủ summary, day_plan, layers và các mục liên quan).
-- Vùng giá: vùng trader nêu mà trùng một vùng trong system.key_zones thì dùng zone_notes (stance "nang", note nêu lý do). Chỉ dùng trader_zones khi vùng hợp lệ về cấu trúc nhưng code chưa có; low/high phải là giá trader đã nêu hoặc có trong dữ liệu, dải không quá 1.8 ATR D1 (lo = hi nếu là một mốc giá). Không sửa lo/hi của vùng code.
+- Vùng giá: vùng trader nêu mà trùng một vùng trong system.key_zones thì dùng zone_notes (stance "nang", note nêu lý do). Chỉ dùng trader_zones khi vùng hợp lệ về cấu trúc nhưng code chưa có; low/high phải là giá trader đã nêu hoặc có trong dữ liệu, đặt low = high = một giá đỉnh/đáy cấu trúc. Không sửa lo/hi của vùng code.
 - "collab_note": 1 câu súc tích ghi nhớ điểm thống nhất quan trọng nhất giữa AI và trader để các lần cập nhật Hàng ngày sau tiếp tục kế thừa chừng nào giá chưa vô hiệu hoá.
 - Viết các trường của daily_update bằng MỘT giọng văn chuyên nghiệp, khách quan như chính bản Hàng ngày: không viết "trader nói", "theo trao đổi", "AI và trader". Hợp nhất ý đã xác nhận vào đúng chỗ của nó thay vì thêm đoạn mới, không lặp điều current_daily_plan đã có, giữ độ dài tương đương. "reason" tối đa 12 từ, như nhật ký chỉnh sửa.
 
@@ -305,6 +305,8 @@ CÁCH TRAO ĐỔI
   let state = {}; // { XAUUSD: {lastOkAt, retryAt, lastError, note}, seenAt }
   let history = {}; // { XAUUSD: [entry,...] } mới nhất ở đầu
   let running = false;
+  let runningId = '';
+  let queued = []; // cặp bấm tải trong lúc đang chạy cặp khác
   let chats = {}; // { XAUUSD: [{role:'user'|'ai', text, plans, price, at}] } cũ -> mới
   let collab = {}; // { XAUUSD: [{at, price, note}] } ghi chú thống nhất AI + Trader
   let quota = {}; // { "model:keyTag": { day, requests, autoRequests, chatRequests, inputTokens, outputTokens, totalTokens, chatTokens, learnedRpd, exhaustedDay, last, recent } }
@@ -896,23 +898,29 @@ if (settings.notify && typeof NotificationsModule !== 'undefined') {
 
   }
 
-  async function runDue(manual) {
-    if (running) return;
+  async function runDue(manual, onlyId) {
+    if (running) {
+      if (onlyId && onlyId !== runningId && !queued.includes(onlyId)) { queued.push(onlyId); render(true); }
+      return;
+    }
     if (!getKey()) { render(); return; }
     if (!manual && getQuotaBucket(settings.model).exhaustedDay === ptDate()) return;
-    const jobs = SYMBOLS.map((s) => s.id).filter((id) => manual || isDue(id));
+    const jobs = onlyId ? [onlyId] : SYMBOLS.map((s) => s.id).filter((id) => isDue(id));
     if (!jobs.length) return;
     running = true;
-    render();
     try {
       for (let k = 0; k < jobs.length; k++) {
         const id = jobs[k];
+        runningId = id;
+        queued = queued.filter((x) => x !== id);
+        progress = `${id}: đang chuẩn bị...`;
+        render(true);
         try {
           await runSymbol(id, manual);
         } catch (err) {
           console.warn('[AI] lỗi', id, err);
           let wait = RETRY_MS;
-          if (err.status === 403 || err.status === 404) wait = HOUR; // lỗi quyền/model: đổi key hoặc model rồi bấm Lưu sẽ tự chạy lại
+          if (err.status === 403 || err.status === 404) wait = HOUR;
           if (err.status === 429) {
             if (err.quotaScope === 'day') wait = Math.max(HOUR, nextPtMidnightMs() - Date.now());
             else if (err.quotaScope === 'minute') wait = Math.max(65000, Math.ceil(err.retrySec || 60) * 1000);
@@ -920,6 +928,7 @@ if (settings.notify && typeof NotificationsModule !== 'undefined') {
           }
           state[id] = { ...(state[id] || {}), retryAt: Date.now() + wait, lastError: err.message || String(err) };
           if (err.status === 429 && err.quotaScope === 'day') {
+            queued = [];
             saveState();
             saveHistory();
             break;
@@ -932,8 +941,11 @@ if (settings.notify && typeof NotificationsModule !== 'undefined') {
       }
     } finally {
       running = false;
+      runningId = '';
       progress = '';
-      render();
+      render(true);
+      const next = queued.shift();
+      if (next) runDue(true, next);
     }
   }
 
@@ -1453,6 +1465,9 @@ function applyDailyUpdate(id, upd, snap, plans) {
 .ai-fold>summary::-webkit-details-marker{display:none}
 .ai-fold-body{padding:0 9px 8px;font-size:11.5px;line-height:1.45}
 .ai-fold-sec{font-size:10.5px;text-transform:uppercase;letter-spacing:.5px;color:var(--text-secondary);font-weight:700;margin:6px 0 3px}
+.ai-top{display:flex;align-items:center;gap:8px;padding:6px 8px;margin-bottom:8px;background:var(--bg-elevated);border:1px solid var(--border-color);border-radius:var(--radius-sm);font-size:11.5px;line-height:1.45}
+.ai-top-text{flex:1;min-width:0}
+.ai-top-text>div{color:var(--text-secondary);font-size:11px}
 .ai-edit-tag{font-size:10px;font-weight:600;color:var(--accent-blue);text-transform:none;letter-spacing:0;margin-left:4px}
 `;
 
@@ -1707,19 +1722,23 @@ function applyDailyUpdate(id, upd, snap, plans) {
       <div class="ai-note">Nhận định kỹ thuật tự động từ nến đã đóng (MN → M5), không phải lời khuyên đầu tư.</div>`;
   }
 
-  function renderStatus() {
-    const s = state[view.sym] || {};
-    const lines = [];
-    if (running) lines.push(`${ic('clock')} ${esc(progress || 'Đang phân tích...')}`);
-    if (s.note) lines.push(esc(s.note));
-    if (s.lastError) lines.push(`<span class="ai-err">Lỗi: ${esc(s.lastError)}</span>` + (s.retryAt ? ` · thử lại lúc ${fmtTime(s.retryAt)}` : ''));
-    if (s.lastOkAt) {
-      const period = Math.max(1, settings.intervalHours || 1) * HOUR;
-      const next = settings.enabled ? ` · lần kế từ ${fmtTime(s.lastOkAt + period)}` : ' · tự động đang TẮT';
-      lines.push(`Cập nhật gần nhất: ${fmtTime(s.lastOkAt)}` + next);
-    }
-    lines.push(`Tự động cập nhật mỗi ${settings.intervalHours} giờ khi app mở và tự đồng bộ tinh chỉnh từ Trao đổi.`);
-    return `<div class="ai-status">${lines.join('<br>')}</div>`;
+  function renderTopBar() {
+    const id = view.sym;
+    const s = state[id] || {};
+    const busy = running && runningId === id;
+    const waiting = queued.includes(id);
+    const main = running
+      ? `${ic('clock')} <b>${esc(progress || 'Đang phân tích...')}</b>`
+      : s.lastOkAt ? `Cập nhật ${fmtTime(s.lastOkAt)}` : 'Chưa tải lần nào';
+    const extra = [];
+    if (s.note) extra.push(esc(s.note));
+    if (s.lastError && !busy) extra.push(`<span class="ai-err">Lỗi: ${esc(s.lastError)}</span>${s.retryAt ? ` · thử lại lúc ${fmtTime(s.retryAt)}` : ''}`);
+    if (!settings.enabled) extra.push('Tự động đang tắt');
+    else if (s.lastOkAt && !running) extra.push(`Tự động lần kế từ ${fmtTime(s.lastOkAt + settings.intervalHours * HOUR)}`);
+    return `<div class="ai-top">
+      <div class="ai-top-text" role="status">${main}${extra.length ? `<div>${extra.join('<br>')}</div>` : ''}</div>
+      <button class="ai-btn primary" data-act="load" ${busy || waiting ? 'disabled' : ''}>${busy ? 'Đang tải' : waiting ? 'Đang chờ' : `Tải ${esc(id)}`}</button>
+    </div>`;
   }
 
     function renderMain() {
@@ -1729,6 +1748,7 @@ function applyDailyUpdate(id, upd, snap, plans) {
         <div class="ai-actions"><button class="ai-btn primary" data-act="settings">Mở Cài đặt</button></div>`;
     }
     return `
+      ${renderTopBar()}
       <div class="ai-tabs">${SYMBOLS.map(
         (s) => `<button class="ai-tab ${s.id === view.sym ? 'active' : ''}" data-act="sym" data-id="${s.id}">${s.label} <span style="opacity:.7;font-weight:500">· ${s.sub}</span></button>`
       ).join('')}</div>
@@ -1736,7 +1756,7 @@ function applyDailyUpdate(id, upd, snap, plans) {
         <button class="ai-tab ${!view.chat ? 'active' : ''}" data-act="daily">Hàng ngày</button>
         <button class="ai-tab ${view.chat ? 'active' : ''}" data-act="chat">Trao đổi</button>
       </div>
-      ${view.chat ? renderChat(view.sym) : renderAnalysis(view.sym) + renderStatus()}`;
+      ${view.chat ? renderChat(view.sym) : renderAnalysis(view.sym)}`;
   }
 
   function renderQuotaSettingsBox() {
@@ -1788,6 +1808,7 @@ function applyDailyUpdate(id, upd, snap, plans) {
       <div class="ai-note">Key chỉ lưu trên thiết bị này, theo tài khoản "${esc(ns())}", không nằm trong mã nguồn và không có trong file sao lưu. Xem đúng hạn mức của project tại <b>aistudio.google.com/rate-limit</b>. Bộ đếm tự reset lúc 00:00 giờ Thái Bình Dương.</div>`;
   }
 
+  
   // force = vẽ lại cả khi đang gõ (sau khi gửi tin, đổi tab)
     function render(force) {
     const newest = Object.keys(history).reduce((m, k) => Math.max(m, (history[k] && history[k][0] && history[k][0].at) || 0), 0);
@@ -1797,7 +1818,11 @@ function applyDailyUpdate(id, upd, snap, plans) {
     const body = panel.querySelector('#aiBody');
     if (!body) return;
     if (view.mode === 'settings' && body.querySelector('input:focus')) return;
-    if (view.mode === 'main' && view.chat && body.querySelector('#aiChatInput:focus') && !force) return;
+    if (view.mode === 'main' && view.chat && body.querySelector('#aiChatInput:focus') && !force) {
+      const top = body.querySelector('.ai-top'); // đang gõ: chỉ vẽ lại dòng trạng thái
+      if (top) top.outerHTML = renderTopBar();
+      return;
+    }
     body.innerHTML = view.mode === 'settings' ? renderSettings() : renderMain();
     const log = body.querySelector('.ai-chat');
     if (log) log.scrollTop = log.scrollHeight;
@@ -1845,7 +1870,8 @@ function applyDailyUpdate(id, upd, snap, plans) {
     const t = e.target.closest('[data-act]');
     if (!t) return;
     const act = t.dataset.act;
-    if (act === 'settings') { view.mode = 'settings'; render(); }
+    if (act === 'load') runDue(true, view.sym);
+    else if (act === 'settings') { view.mode = 'settings'; render(); }
     else if (act === 'back') { view.mode = 'main'; render(); }
     else if (act === 'sym') { view.sym = t.dataset.id; view.sel = 0; chatError = ''; render(true); }
     else if (act === 'daily' || act === 'gotoDaily') { view.chat = false; view.sel = 0; render(true); }
@@ -1946,7 +1972,7 @@ function applyDailyUpdate(id, upd, snap, plans) {
 
   
   return {
-    runNow: () => runDue(true),
+    runNow: () => runDue(true, view.sym),
     setActive,
     toggleSettings,
     _test: { parseResult, parseChat, applyDailyUpdate, buildPrompt: () => DAILY_PROMPT, callGemini, renderAnalysis, orderText, history: () => history, collab: () => collab, quotaSummary, ptDate, nextPtMidnightMs, sendChat, checkPlan, numbersIn },

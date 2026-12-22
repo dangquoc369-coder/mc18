@@ -41,6 +41,8 @@ const AiKeyZones = (function () {
     srLoop: 290, srWidthPct: 5, srMaxCh: 6, srMinStrength: 1,
     stanceDelta: 8,
     maxTrader: 3,
+    anchorPadAtr: 0.1,   // đỉnh/đáy cách cụm tối đa 0.1 ATR D1 vẫn tính là nằm trong cụm
+    mergeAtr: 0.15,      // hai mốc gần hơn mức này thì chỉ giữ mốc điểm cao hơn
   };
   const SRC_TFS = ['W1', 'D3', 'D1', 'H12', 'H8', 'H4'];
   const SR_TFS = { W1: 5, D1: 10, H4: 10 };                 // chu kỳ pivot Pine theo khung
@@ -49,7 +51,7 @@ const AiKeyZones = (function () {
   const FAM = { key: 'struct', origin: 'struct', pivot: 'struct', equal: 'struct', fib_golden: 'fib', fib: 'fib', range_edge: 'range', ord_band: 'ordinary', ord_pivot: 'ordinary', ref_day: 'ref', ref_week: 'ref', sr: 'sr' };
   const STANCES = ['giu', 'nang', 'ha', 'theo_doi', 'de_doa'];
   const STANCE_TEXT = { giu: 'AI giữ nguyên', nang: 'AI nâng hạng', ha: 'AI hạ hạng', theo_doi: 'AI: cần theo dõi', de_doa: 'AI: đang bị đe doạ phá' };
-  const STATUS_TEXT = { moi: 'chưa bị thử', da_thu: 'đã thử, còn giữ', mon: 'đã bị thử nhiều lần', dang_test: 'giá đang ở vùng', vua_dao_vai_tro: 'vừa đảo vai trò' };
+  const STATUS_TEXT = { moi: 'chưa bị thử', da_thu: 'đã thử, còn giữ', mon: 'đã bị thử nhiều lần', dang_test: 'giá đang ở mốc', vua_dao_vai_tro: 'vừa đảo vai trò' };
 
   const TF_ORDER = ['M5', 'M10', 'M15', 'M30', 'H1', 'H2', 'H4', 'H6', 'H8', 'H12', 'D1', 'D3', 'W1', 'W2', 'W3', 'MN'];
   const rankTf = (tf) => TF_ORDER.indexOf(tf);
@@ -316,6 +318,20 @@ const AiKeyZones = (function () {
 
     if (!items.length) return null;
 
+    // Ứng viên làm mốc: CHỈ đỉnh/đáy cấu trúc. Ưu tiên cấu trúc hệ thống > cấu trúc thường > swing 5 nến
+    const SWING_CLASS = { key: 3, pivot: 3, origin: 3, ord_pivot: 2, equal: 2 };
+    const swings = items.filter((it) => SWING_CLASS[it.kind]).map((it) => ({
+      p: it.kind === 'equal' ? (it.ptype === 'high' ? it.hi : it.lo) : it.mid,
+      cls: SWING_CLASS[it.kind], tfw: it.tfw, label: it.label,
+    }));
+    ['W1', 'D3', 'D1', 'H12', 'H4'].forEach((tf) => {
+      const c = C && C[tf];
+      if (!c) return;
+      pivotsOf(c, 5).filter((p) => p.idx >= c.length - CFG.srLoop).forEach((p) => {
+        swings.push({ p: p.price, cls: 1, tfw: TFW[tf], label: `${p.type === 'high' ? 'đỉnh' : 'đáy'} swing ${tf}` });
+      });
+    });
+
     // Gộp nguồn trùng cùng khung (ví dụ key_level cũng nằm trong recent_pivots)
     items.sort((a, b) => b.w - a.w);
     const uniq = [];
@@ -356,9 +372,15 @@ const AiKeyZones = (function () {
       const lo = cl.lo;
       const hi = cl.hi;
       const mid = (lo + hi) / 2;
-      const inside = price >= lo && price <= hi;
-      const role = inside ? 'inside' : hi < price ? 'support' : 'resistance';
-      const react = reaction(d1, lo, hi, mid < price ? 'support' : 'resistance');
+      const core = cl.members[0].mid; // nguồn mạnh nhất của cụm
+      const tol = CFG.anchorPadAtr * atr;
+      const best = swings.filter((s) => s.p >= lo - tol && s.p <= hi + tol)
+        .sort((a, b) => b.cls - a.cls || b.tfw - a.tfw || Math.abs(a.p - core) - Math.abs(b.p - core))[0];
+      if (!best) return null; // không có đỉnh/đáy cấu trúc thì không lập mốc
+      const anchor = best.p;
+      const inside = Math.abs(price - anchor) <= tol;
+      const role = inside ? 'inside' : anchor < price ? 'support' : 'resistance';
+      const react = reaction(d1, lo, hi, anchor < price ? 'support' : 'resistance');
       const fams = new Set(cl.members.map((m) => FAM[m.kind]));
       const ws = cl.members.map((m) => m.w).sort((a, b) => b - a);
       let raw = ws.reduce((s, w, i) => s + w * Math.pow(CFG.decay, i), 0);
@@ -397,13 +419,13 @@ const AiKeyZones = (function () {
       raw += Math.min(CFG.auxCap, auxScore);
 
       const score = clamp(Math.round(raw * CFG.scale), 0, 100);
-      const labels = [...new Set(cl.members.sort((a, b) => b.w - a.w).map((m) => m.label))];
-      const dist = role === 'inside' ? 0 : role === 'support' ? price - hi : lo - price;
+      const labels = [...new Set([best.label, ...cl.members.sort((a, b) => b.w - a.w).map((m) => m.label)])];
+      const dist = role === 'inside' ? 0 : Math.abs(price - anchor);
       return {
         role,
         tier: cl.tier,
-        lo: px(lo), hi: px(hi), mid: px(mid),
-        width_atr: Number(((hi - lo) / atr).toFixed(2)),
+        lo: px(anchor), hi: px(anchor), mid: px(anchor), anchor: best.label,
+        width_atr: 0,
         dist_atr: Number((dist / atr).toFixed(2)),
         score,
         grade: score >= 55 ? 'manh' : score >= 35 ? 'vua' : 'yeu',
@@ -417,11 +439,16 @@ const AiKeyZones = (function () {
       };
     });
 
-    // Chọn 2-5 vùng mỗi phía: 2 vùng đầu cần >= minScore; vùng thứ 3-5 cần điểm cao hơn (gần: showScore, xa: farScore)
+    const kept = [];
+    zones.filter(Boolean).sort((a, b) => b.score - a.score).forEach((z) => {
+      if (!kept.some((k) => Math.abs(k.mid - z.mid) <= CFG.mergeAtr * atr)) kept.push(z);
+    });
+
+    // Chọn 2-5 mốc mỗi phía: 2 vùng đầu cần >= minScore; vùng thứ 3-5 cần điểm cao hơn (gần: showScore, xa: farScore)
     const rel = (z) => z.score / (1 + Math.max(0, z.dist_atr - 1) / 6);
     const pickSide = (role) => {
       const out = [];
-      const pool = zones.filter((z) => z.role === role).sort((a, b) => rel(b) - rel(a));
+      const pool = kept.filter((z) => z.role === role).sort((a, b) => rel(b) - rel(a));
       pool.forEach((z) => {
         const need = out.length < CFG.minPerSide ? CFG.minScore : z.dist_atr <= CFG.nearAtr ? CFG.showScore : CFG.farScore;
         if (out.length < CFG.maxPerSide && z.score >= need) out.push(z);
@@ -440,11 +467,11 @@ const AiKeyZones = (function () {
       });
       return out.sort((a, b) => a.dist_atr - b.dist_atr).map((z, i) => ({ id: `${role === 'support' ? 'S' : 'R'}${i + 1}`, ...z }));
     };
-    const insideBest = zones.filter((z) => z.role === 'inside' && z.score >= CFG.minScore).sort((a, b) => b.score - a.score)[0];
+    const insideBest = kept.filter((z) => z.role === 'inside' && z.score >= CFG.minScore).sort((a, b) => b.score - a.score)[0];
 
     return {
       atr_d1: px(atr),
-      note: 'dải = low-high; điểm 0-100; vùng gần giá trước, vùng xa chỉ hiện khi đủ mạnh',
+      note: 'mỗi mốc là 1 giá đỉnh/đáy cấu trúc (lo = hi); điểm 0-100; mốc gần giá trước',
       support: pickSide('support'),
       resistance: pickSide('resistance'),
       inside: insideBest ? [{ id: 'I1', ...insideBest }] : [],
@@ -453,16 +480,24 @@ const AiKeyZones = (function () {
 
   // ===================== HỢP NHẤT VỚI NHẬN XÉT AI / TRADER =====================
   // Mốc đơn (lo = hi) coi là trùng nếu nằm trong vùng kia
-  const overlap = (a, b) => {
+  const overlap = (a, b, tol = 0) => {
     const wa = a.hi - a.lo;
     const wb = b.hi - b.lo;
+    if (wa === 0 && wb === 0) return Math.abs(a.mid - b.mid) <= tol ? 1 : 0;
     if (wa === 0 || wb === 0) {
       const p = wa === 0 ? a.mid : b.mid;
       const z = wa === 0 ? b : a;
-      return p >= z.lo && p <= z.hi ? 1 : 0;
+      return p >= z.lo - tol && p <= z.hi + tol ? 1 : 0;
     }
     const len = Math.min(a.hi, b.hi) - Math.max(a.lo, b.lo);
     return len <= 0 ? 0 : len / Math.min(wa, wb);
+  };
+
+  // Dải (vùng trader nêu, bản lưu cũ) -> 1 giá: hỗ trợ lấy đáy, kháng cự lấy đỉnh
+  const toPoint = (z, price) => {
+    if (z.lo === z.hi) return z;
+    const p = z.hi < price ? z.lo : z.lo > price ? z.hi : Math.abs(price - z.lo) < Math.abs(price - z.hi) ? z.lo : z.hi;
+    return { ...z, lo: p, hi: p, mid: p, width_atr: 0 };
   };
 
   function applyStance(z) {
@@ -477,9 +512,9 @@ const AiKeyZones = (function () {
     if (!snapZones) return null;
     const items = [...arr(snapZones.inside), ...arr(snapZones.support), ...arr(snapZones.resistance)]
       .map((z) => ({ ...z, base_score: z.score, source: 'code', stance: '', note: '' }));
-    const prev = (prevKz && prevKz.items) || [];
+    const prev = ((prevKz && prevKz.items) || []).map((o) => (o.source === 'trader' ? toPoint(o, price) : o));
     items.forEach((z) => {
-      const old = prev.find((o) => o.source === 'code' && (o.stance || o.note) && overlap(o, z) >= 0.5);
+      const old = prev.find((o) => o.source === 'code' && (o.stance || o.note) && overlap(o, z, 0.15 * snapZones.atr_d1) >= 0.5);
       if (old) { z.stance = old.stance; z.note = old.note; }
     });
     arr(reviews).forEach((r) => {
@@ -490,7 +525,7 @@ const AiKeyZones = (function () {
     });
     items.forEach(applyStance);
     prev.filter((o) => o.source === 'trader' && Math.abs(o.mid - price) <= 8 * snapZones.atr_d1).forEach((o) => {
-      if (!items.some((z) => overlap(z, o) >= 0.5)) items.push({ ...o });
+      if (!items.some((z) => overlap(z, o, 0.15 * snapZones.atr_d1) >= 0.5)) items.push({ ...o });
     });
     return { atr_d1: snapZones.atr_d1, price, items: items.sort((a, b) => b.mid - a.mid) };
   }
@@ -518,7 +553,9 @@ const AiKeyZones = (function () {
     });
     arr(traders).forEach((t) => {
       if (t.hi - t.lo > CFG.traderCapAtr * kz.atr_d1) return; // dải quá rộng: không nhận
-      const hit = kz.items.find((z) => z.source === 'code' && (overlap(z, t) >= 0.5 || (t.lo + t.hi) / 2 >= z.lo && (t.lo + t.hi) / 2 <= z.hi));
+      const tol = 0.15 * kz.atr_d1;
+      const hit = kz.items.find((z) => z.source === 'code' && z.mid >= t.lo - tol && z.mid <= t.hi + tol);
+      // dòng cũ: kz.items.find((z) => z.source === 'code' && (overlap(z, t) >= 0.5 || (t.lo + t.hi) / 2 >= z.lo && (t.lo + t.hi) / 2 <= z.hi));
       if (hit) {
         hit.stance = 'nang';
         if (t.why) hit.note = t.why;
@@ -537,6 +574,7 @@ const AiKeyZones = (function () {
         });
       }
     });
+    kz.items = kz.items.map((z) => (z.source === 'trader' ? toPoint(z, kz.price) : z));
     kz.items.sort((a, b) => b.mid - a.mid);
     return kz;
   }
@@ -545,7 +583,7 @@ const AiKeyZones = (function () {
   function toLevels(kz) {
     const out = { support: [], resistance: [] };
     if (!kz) return out;
-    const lv = (z) => ({ price: z.mid, why: `${z.lo}-${z.hi}: ${z.sources[0] || ''}` });
+    const lv = (z) => ({ price: z.mid, why: z.sources[0] || '' });
     out.support = kz.items.filter((z) => z.role === 'support').sort((a, b) => b.mid - a.mid).slice(0, 3).map(lv);
     out.resistance = kz.items.filter((z) => z.role === 'resistance').sort((a, b) => a.mid - b.mid).slice(0, 3).map(lv);
     return out;
@@ -592,7 +630,7 @@ const AiKeyZones = (function () {
 
   function bodyHtml(z) {
     const g = z.grade === 'manh' ? 'mạnh' : z.grade === 'vua' ? 'vừa' : z.grade === 'yeu' ? 'yếu' : '';
-    const role = z.role === 'resistance' ? 'kháng cự' : z.role === 'support' ? 'hỗ trợ' : 'giá đang ở vùng';
+    const role = z.role === 'resistance' ? 'kháng cự' : z.role === 'support' ? 'hỗ trợ' : 'giá đang ở mốc';
     const meta = [
       `${z.id} · ${role}`,
       z.tier ? TIER_TEXT[z.tier] : '',
@@ -603,6 +641,7 @@ const AiKeyZones = (function () {
     const lines = [
       z.note ? `<div><b>${esc(z.note)}</b></div>` : '',
       `<div>${esc(meta)}</div>`,
+      z.anchor ? `<div>Mốc lấy theo: <b>${esc(z.anchor)}</b></div>` : '',
       (z.sources || []).length ? `<div>Nguồn: ${(z.sources || []).map(esc).join('; ')}</div>` : '',
       (z.tags || []).length ? `<div>${(z.tags || []).map(esc).join('; ')}</div>` : '',
       z.aux && z.aux.length ? `<div>Điểm cộng: ${z.aux.map(esc).join(', ')}</div>` : '',
@@ -625,7 +664,7 @@ const AiKeyZones = (function () {
     };
     const above = items.filter((z) => z.mid > kz.price);
     const below = items.filter((z) => z.mid <= kz.price);
-    return `<div class="ai-sec">Vùng giá trọng yếu${(opts && opts.mark) || ''}</div>
+    return `<div class="ai-sec">Mốc kháng cự / hỗ trợ${(opts && opts.mark) || ''}</div>
       ${above.map(row).join('')}
       <div class="kz-price">giá hiện tại ${esc(kz.price)}</div>
       ${below.map(row).join('')}`;
