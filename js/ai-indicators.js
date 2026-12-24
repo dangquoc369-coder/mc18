@@ -699,7 +699,8 @@ function evaluateRow(A, row, dir, mode, price, px, opt = {}) {
     if (!trend) return null;
 
     const checks = [];
-    const check = (label, ok, required) => checks.push({ label, ok: !!ok, required: required !== false });
+    // Mỗi điều kiện có 2 câu: câu khi ĐÃ đạt và câu khi CHƯA đạt (đang bị gì, cần thấy gì)
+    const check = (okText, failText, ok, required) => checks.push({ label: ok ? okText : failText, ok: !!ok, required: required !== false });
 
     // Nếu khung W1 chưa có xu hướng rõ (sideway/đang dựng cấu trúc mới), các dòng intraday dùng D1 làm neo phụ
     const w1HasTrend = A.W1 && (A.W1.up.st.trend === 1 || A.W1.dn.st.trend === 1);
@@ -711,44 +712,49 @@ function evaluateRow(A, row, dir, mode, price, px, opt = {}) {
     const counter = !!anchor && !isAnchorRow && anchor.st.trend === -1;
     const side = dir === 1 ? 'buy' : 'sell';
     const word = dir === 1 ? 'tăng' : 'giảm';
+    const above = dir === 1 ? 'trên' : 'dưới';
+    const ext = dir === 1 ? 'đáy' : 'đỉnh';
+    const rsiKeyLevel = dir === 1 ? 40 : 60;
+    const zoneName = dir === 1 ? 'hỗ trợ' : 'kháng cự';
 
-    check(`${trend.tf} giữ cấu trúc ${word}`, true);
-    check(`${trend.tf} chưa phá vùng trọng yếu RSI ${dir === 1 ? 40 : 60}`, trend.v.mom.rsi >= CFG.rsiKey - CFG.rsiKeyTol);
-    check(`${trend.tf} không sideway (điểm ${trend.v.sw ? trend.v.sw.score : '?'})`, !isSideway(trend.v));
+    check(`${trend.tf} vẫn đang trong xu hướng ${word}`, `${trend.tf} không còn xu hướng ${word}`, true);
+    check(`Lực ${word} của ${trend.tf} còn giữ (RSI chưa qua mốc ${rsiKeyLevel})`, `Lực ${word} của ${trend.tf} đã gãy (RSI qua mốc ${rsiKeyLevel})`, trend.v.mom.rsi >= CFG.rsiKey - CFG.rsiKeyTol);
+    check(`${trend.tf} đang có xu hướng rõ, không đi ngang`, `${trend.tf} đang đi ngang: chờ giá thoát khỏi vùng đi ngang`, !isSideway(trend.v));
     // Lệnh thuận: RSI khung lớn có thể đã quay ngược khi đang hồi (chỉ là thông tin, phụ). Lệnh đánh ngược: bắt buộc đủ sóng.
-    check(`${trend.tf} RSI ${dir === 1 ? 'trên' : 'dưới'} WMA45 (đủ sóng ${word})`, trend.v.mom.above, counter);
+    check(`RSI ${trend.tf} đang ${above} đường WMA45 (đà ${word} đang chạy)`, `RSI ${trend.tf} chưa ở ${above} đường WMA45 (đà ${word} đang tạm nghỉ)`, trend.v.mom.above, counter);
 
     if (counter) {
-      check(`Đánh ngược: ${anchorTf} đang vào sóng điều chỉnh`, anchorOpp.mom && anchorOpp.mom.correction && !anchorOpp.mom.correction.finished);
-      check(`Đánh ngược: ${anchorTf} không sideway`, anchorOpp.mom && !isSideway(anchorOpp));
+      check(`Đánh ngược: ${anchorTf} đang có nhịp hồi`, `Đánh ngược: ${anchorTf} chưa có nhịp hồi nên chưa được đánh ngược`, anchorOpp.mom && anchorOpp.mom.correction && !anchorOpp.mom.correction.finished);
+      check(`Đánh ngược: ${anchorTf} không đi ngang`, `Đánh ngược: ${anchorTf} đang đi ngang`, anchorOpp.mom && !isSideway(anchorOpp));
     } else if (anchor) {
       // phá trọng yếu mà chưa có cấu trúc mới -> ngừng follow (mục XVIII)
       const lastEv = anchor.st.events[anchor.st.events.length - 1];
       const strictBreak = isAnchorRow || rank(row.trend[0]) >= rank('D3');
-      check(`${anchorTf} (khung lớn) chưa phá trọng yếu`, !lastEv || lastEv.type !== 'broken_up', strictBreak);
-      if (!isAnchorRow) check(`${anchorTf} đồng pha ${word}`, anchor.st.trend === 1, false);
+      check(`Khung lớn ${anchorTf} chưa bị phá cấu trúc`, `Khung lớn ${anchorTf} vừa bị phá cấu trúc: chờ cấu trúc mới`, !lastEv || lastEv.type !== 'broken_up', strictBreak);
+      if (!isAnchorRow) check(`Khung lớn ${anchorTf} cũng đang ${word}`, `Khung lớn ${anchorTf} chưa có xu hướng ${word}`, anchor.st.trend === 1, false);
     }
 
     const decision = pickDecision(A, row, dir, opt.decisionTf);
-    check(`Có khung đang hồi/điều chỉnh (${row.decision.concat(midFrames(row)).join('/')})`, decision);
+    check(`Đã có nhịp hồi để chờ vào lệnh`, `Chưa có nhịp hồi ở ${row.decision.concat(midFrames(row)).join('/')}: chờ giá hồi ngược lại rồi mới tính`, decision);
     if (decision) {
       const k = decision.v.mom.correction;
-      check(`${decision.tf} chưa phá trọng yếu`, k.keyOk);
-      check(`${decision.tf} giá về trọng yếu/hỗ trợ HOẶC RSI đã hồi và mở rộng đủ mạnh`, decision.zone || decision.strong);
-      check(`${decision.tf} 3 đường RSI đang thu hẹp`, k.narrowing, false);
+      check(`Nhịp hồi ${decision.tf} chưa đi quá sâu (RSI chưa qua mốc ${rsiKeyLevel})`, `Nhịp hồi ${decision.tf} đã đi quá sâu (RSI qua mốc ${rsiKeyLevel}): có thể đang đảo chiều`, k.keyOk);
+      check(`${decision.tf} đã hồi đủ (${decision.zone ? 'giá về vùng ' + zoneName : 'RSI đã hồi mạnh'})`, `${decision.tf} hồi chưa đủ: chờ giá về vùng ${zoneName} hoặc RSI hồi mạnh thêm`, decision.zone || decision.strong);
+      check(`Lực hồi ${decision.tf} đang yếu dần (3 đường RSI đang chụm lại)`, `Lực hồi ${decision.tf} chưa yếu đi (3 đường RSI chưa chụm lại)`, k.narrowing, false);
     }
 
     // Nhịp hồi của sóng khung lớn
     const sw = trend.v.swing;
-    if (sw && sw.fast) check(`${trend.tf} tăng/giảm quá nhanh: hồi ${(sw.retrace * 100).toFixed(0)}% (tối đa 50%)`, sw.retrace <= CFG.fastRetraceMax);
-    else if (sw) check(`${trend.tf} hồi ${(sw.retrace * 100).toFixed(0)}% (nên <= 61.8%)`, sw.retrace <= CFG.firstRetraceMax, false);
+    const pct = sw ? (sw.retrace * 100).toFixed(0) : '';
+    if (sw && sw.fast) check(`Sóng ${trend.tf} chạy rất nhanh nhưng mới hồi ${pct}% (trong mức 50%)`, `Sóng ${trend.tf} chạy rất nhanh và đã hồi ${pct}% (quá mức 50%): chưa nên vào theo`, sw.retrace <= CFG.fastRetraceMax);
+    else if (sw) check(`${trend.tf} mới hồi ${pct}% sóng trước (nên không quá 61.8%)`, `${trend.tf} đã hồi ${pct}% sóng trước, sâu hơn mức nên có (61.8%)`, sw.retrace <= CFG.firstRetraceMax, false);
 
     const entry = pickEntry(A, row, dir, decision, opt.entryTf);
     if (!entry) return null;
-    check(`${entry.tf} đã tạo cấu trúc ${word}`, entry.hasSt);
-    check(`${entry.tf} cấu trúc hình thành trong nhịp điều chỉnh`, entry.after);
-    check(`${entry.tf} RSI đóng nến ${dir === 1 ? 'trên' : 'dưới'} WMA45`, entry.rsiOk);
-    check(`${entry.tf} không sideway (điểm ${entry.v.sw ? entry.v.sw.score : '?'})`, !isSideway(entry.v), false);
+    check(`${entry.tf} đã quay lại xu hướng ${word} (đã tạo cấu trúc)`, `${entry.tf} chưa quay lại xu hướng ${word}: chờ tạo cấu trúc ${word}`, entry.hasSt);
+    check(`Cấu trúc ${entry.tf} được tạo trong nhịp hồi này`, `${entry.tf} chưa tạo cấu trúc mới kể từ khi nhịp hồi bắt đầu`, entry.after);
+    check(`Nến ${entry.tf} đã đóng với RSI ${above} đường WMA45`, `Chờ nến ${entry.tf} đóng với RSI ${above} đường WMA45`, entry.rsiOk);
+    check(`${entry.tf} không đi ngang`, `${entry.tf} đang đi ngang, tín hiệu dễ nhiễu`, !isSideway(entry.v), false);
 
     // ---------- Giá vào / SL theo CẤU TRÚC HỆ THỐNG khung entry (không nới SL ra ngoài cấu trúc) ----------
     const P = price * dir;
@@ -766,9 +772,9 @@ function evaluateRow(A, row, dir, mode, price, px, opt = {}) {
         const b = lastBroken(e, P);
         if (b && b.price > stopPv.price) plan = make('limit', b.price);
       }
-      check(`${entry.tf} giá chưa chạy quá xa đáy/đỉnh cấu trúc`, plan);
+      check(`Giá còn đủ gần ${ext} ${entry.tf}, đặt SL hợp lý`, `Giá đã đi quá xa ${ext} ${entry.tf} gần nhất, vào bây giờ thì SL quá rộng: chờ giá hồi lại gần ${ext}`, plan);
     } else if (entry.hasSt) {
-      check(`${entry.tf} giá chưa phá khoá cấu trúc (${px(e.st.key.price * dir)})`, false);
+      check('', `Giá đã đi qua ${ext} giữ cấu trúc ${entry.tf} (${px(e.st.key.price * dir)}): chờ cấu trúc mới`, false);
     }
 
     let targets = [];
@@ -777,7 +783,7 @@ function evaluateRow(A, row, dir, mode, price, px, opt = {}) {
       risk = riskInfo(plan.entry, plan.sl, e.atr, px);
       targets = calcTargets(plan.entry, plan.entry - plan.sl, e, decision, trend, dir, px);
       const st1 = targets.find((t) => t.kind === 'cấu trúc');
-      if (st1) check('Cản cấu trúc gần nhất còn cách >= 1R', st1.r >= 1, false);
+      if (st1) check(`Chốt lời gần nhất đủ xa (lãi ít nhất bằng mức lỗ nếu chạm SL)`, `Có ${dir === 1 ? 'kháng cự' : 'hỗ trợ'} quá gần: lãi tới đó nhỏ hơn mức lỗ nếu chạm SL`, st1.r >= 1, false);
     }
 
     const ready = !!plan && checks.every((x) => x.ok || !x.required);
@@ -809,29 +815,29 @@ function evaluateRow(A, row, dir, mode, price, px, opt = {}) {
       phase = 0;
       phaseLabel = 'mat_dieu_kien';
       nextStep = trendBad
-        ? `${trend.tf} đã phá trọng yếu RSI hoặc sideway: ngừng follow, chờ cấu trúc mới`
-        : `${decision.tf} đã phá trọng yếu RSI: nhịp điều chỉnh có thể thành đảo chiều, không vào`;
+        ? `${trend.tf} đã mất đà hoặc đang đi ngang: ngừng đánh theo, chờ cấu trúc mới`
+            : `Nhịp hồi ${decision.tf} đã đi quá sâu, có thể đang đảo chiều: không vào`;
     } else if (!dCorr) {
       phase = 1;
       phaseLabel = 'cho_hoi';
-      nextStep = `chờ ${row.decision.concat(mids).join('/')} hồi/điều chỉnh: RSI cắt ${dir === 1 ? 'xuống' : 'lên'} 2 đường trung bình (sóng hồi ngược chiều lệnh)`;
+      nextStep = `Chờ ${row.decision.concat(mids).join('/')} hồi ngược lại (RSI cắt ${dir === 1 ? 'xuống dưới' : 'lên trên'} 2 đường trung bình của nó)`;
     } else if (!decision.ok) {
       phase = 2;
       phaseLabel = 'dang_hoi';
-      nextStep = `${decision.tf} đang hồi: chờ giá về trọng yếu/vùng hỗ trợ, hoặc RSI hồi mở rộng đủ mạnh (độ mở 3 đường >= ${CFG.pullbackSpread}, RSI đi >= ${CFG.pullbackRsiMove} điểm)`;
+      nextStep = `${decision.tf} đang hồi nhưng chưa đủ: chờ giá về vùng ${dir === 1 ? 'hỗ trợ' : 'kháng cự'}, hoặc RSI hồi mạnh thêm`;
     } else if (!entry.hasSt) {
       phase = entry.ordOk ? 4 : 3;
       phaseLabel = entry.ordOk ? 'theo_doi_sat' : 'da_ve_vung';
       nextStep = entry.ordOk
-        ? `${entry.tf} đã có cấu trúc thường ${word}, chỉ còn chờ cấu trúc hệ thống: tạo ${hiWord}${lvl ? ` so với ${lvl}` : ''} (3 nến mỗi bên + đóng cửa xuyên EMA21)` +
-          (brokenPivot ? `; đóng nến ${closeWord} ${px(brokenPivot.price * dir)} là xác nhận mạnh` : '')
-        : `${decision.tf} đã hồi đủ (${decision.zone ? 'giá về vùng' : 'RSI hồi mở rộng mạnh'}): chờ ${entry.tf} tạo cấu trúc ${word}` +
-          (brokenPivot ? ` (đóng nến ${closeWord} ${px(brokenPivot.price * dir)}, rồi hồi tạo ${hiWord})` : '');
+        ? `${entry.tf} đã có dấu hiệu ${word} sớm, chờ xác nhận: giá tạo ${hiWord}${lvl ? ` ${lvl}` : ''} rồi đi tiếp` +
+          (brokenPivot ? `. Nến đóng ${closeWord} ${px(brokenPivot.price * dir)} là xác nhận mạnh` : '')
+        : `${decision.tf} đã hồi đủ. Chờ ${entry.tf} quay lại ${word}` +
+          (brokenPivot ? `: nến đóng ${closeWord} ${px(brokenPivot.price * dir)}, sau đó hồi nhẹ và tạo ${hiWord}` : '');
     } else if (!ready) {
       phase = 4;
       phaseLabel = 'theo_doi_sat';
       const miss = checks.find((x) => x.required && !x.ok);
-      nextStep = miss ? `chưa đạt: ${miss.label}` : 'chờ giá vào vùng hợp lệ (SL không quá xa)';
+      nextStep = miss ? miss.label : 'Chờ giá về gần hơn để SL không quá rộng';
     } else {
       phase = 5;
       phaseLabel = 'san_sang';

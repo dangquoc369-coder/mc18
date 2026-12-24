@@ -161,6 +161,7 @@ NGUYÊN TẮC VIẾT ĐỂ TRADER ĐỌC LÀ HIỂU NGAY
 7. data_freshness.forming_candle_age_minutes > ${STALE_MIN}: thị trường có thể đóng cửa, nói rõ. Khung có "error" là thiếu nến: nói rõ, không suy đoán.
 8. Mục "scenarios" được suy luận linh hoạt như trader tuỳ ý: nhiều bước (hồi rồi tiếp diễn), vùng fib/base, bắt nhịp hồi ngược xu hướng lớn kèm mức tin cậy. Đây là kịch bản chờ, không phải lệnh.
 9. Nếu có "Ghi chú thống nhất từ trao đổi với Trader", hãy đối chiếu với nến mới nhất: lồng ghép mượt mà những góc nhìn/vùng giá còn hiệu lực thành bản kế hoạch chung AI + Trader; chủ động loại bỏ nếu giá đã phá vỡ/vô hiệu hoá. Hoà vào văn bản thành một nhận định duy nhất, không nhắc "ghi chú", "trader", "trao đổi"
+Mọi câu nói về điều kiện còn thiếu phải là câu đầy đủ, dễ hiểu: đang thấy gì và cần thấy gì tiếp theo; không viết tắt kiểu "chưa đạt: ...".
 10. Với watchlist có failed_required <= 1: nêu trong waiting_for điều còn thiếu và trigger_level (nếu có). Đừng nâng thành lệnh.
 11. So với lần trước: nói kịch bản/mức giá nào đã kích hoạt, còn hiệu lực hay đã vô hiệu (ghi trong changes_vs_previous).
 12. Với từng setup: nhận xét thêm chất lượng R:R dựa trên order.risk và targets[].r có sẵn, không sửa số.
@@ -811,18 +812,25 @@ CÁCH TRAO ĐỔI
   }
 
   // ===================== CHẠY PHÂN TÍCH =====================
+  // Mốc tự động là đầu giờ (chu kỳ N giờ: các mốc cách nhau N giờ), không tính từ lần cập nhật trước
+  const SLOT_DELAY = 10000; // chờ 10 giây sau đầu giờ cho nguồn kịp đóng nến
+  const periodMs = () => Math.max(1, settings.intervalHours || 1) * HOUR;
+  const slotOf = (ms) => Math.floor((ms - SLOT_DELAY) / periodMs());
+  const nextSlotMs = (ms) => (slotOf(ms) + 1) * periodMs();
+
   function isDue(id) {
     if (!settings.enabled) return false;
     const s = state[id] || {};
     const now = Date.now();
     if (s.retryAt && now < s.retryAt) return false;
-    const period = Math.max(1, settings.intervalHours || 1) * HOUR;
-    return !s.lastOkAt || now - s.lastOkAt >= period;
+    const last = s.dataAt || s.lastOkAt; // lúc BẮT ĐẦU lấy số liệu của lần trước
+    return !last || slotOf(now) > slotOf(last);
   }
 
   async function runSymbol(id, manual) {
     progress = `${id}: đang tải nến...`;
     render();
+    const startedAt = Date.now();
     const snap = await AiIndicators.buildSnapshot(id);
     const list = history[id] || [];
     const age = snap.data_freshness ? snap.data_freshness.forming_candle_age_minutes : null;
@@ -831,6 +839,7 @@ CÁCH TRAO ĐỔI
       state[id] = {
         ...(state[id] || {}),
         lastOkAt: Date.now(),
+        dataAt: startedAt,
         retryAt: 0,
         lastError: null,
         note: `Thị trường có vẻ đóng cửa (nến ${snap.data_freshness.fastest_timeframe} cuối cách ${age} phút) - giữ nhận định cũ, không gọi AI.`,
@@ -853,7 +862,7 @@ CÁCH TRAO ĐỔI
     };
     // chỉ giữ snapshot của lần mới nhất để tiết kiệm bộ nhớ
     history[id] = [entry, ...list.map(({ snapshot, ...rest }) => rest)].slice(0, HISTORY_MAX);
-    state[id] = { ...(state[id] || {}), lastOkAt: Date.now(), retryAt: 0, lastError: null, note: '' };
+    state[id] = { ...(state[id] || {}), lastOkAt: Date.now(), dataAt: startedAt, retryAt: 0, lastError: null, note: '' };
     if (view.sym === id) view.sel = 0;
 
 
@@ -1371,7 +1380,7 @@ function applyDailyUpdate(id, upd, snap, plans) {
       ${chatBusy === id ? `<div class="ai-p ms-muted">${ic('clock')} AI đang xem biểu đồ...</div>` : ''}
       ${chatError ? `<div class="ai-p ai-err">Lỗi: ${esc(chatError)}</div>` : ''}
       ${showToast ? `<div id="aiSyncToast" class="ai-sync-toast" data-act="gotoDaily">✓ Đã cập nhật vào Hàng ngày</div>` : ''}
-      <textarea id="aiChatInput" class="ai-input" rows="3" placeholder="Kịch bản hoặc câu hỏi của bạn... (Enter để gửi, Shift+Enter xuống dòng)">${esc(drafts[id] || '')}</textarea>
+      <textarea id="aiChatInput" class="ai-input" rows="3" enterkeyhint="enter" placeholder="Kịch bản hoặc câu hỏi của bạn... (bấm Gửi khi viết xong)">${esc(drafts[id] || '')}</textarea>
       <div class="ai-actions">
         <button class="ai-btn primary" data-act="send" ${chatBusy ? 'disabled' : ''}>Gửi</button>
         ${list.length ? `<button class="ai-btn" data-act="clearChat" ${chatBusy ? 'disabled' : ''}>Xoá hội thoại</button>` : ''}
@@ -1523,7 +1532,7 @@ function applyDailyUpdate(id, upd, snap, plans) {
   const flow = (o) => `${o.trend_tf} → ${o.decision_tf || '?'} → ${o.entry_tf}`;
   const checklistHtml = (list) =>
     `<details><summary>Checklist ${list.filter((x) => x.ok).length}/${list.length}</summary>${list
-      .map((x) => `<div class="${x.ok ? '' : x.required ? 'ai-err' : 'ms-muted'}">${x.ok ? '✓' : '✗'} ${esc(x.label)}${x.required ? '' : ' (phụ)'}</div>`)
+      .map((x) => `<div class="${x.ok ? '' : x.required ? 'ai-err' : 'ms-muted'}">${x.ok ? '✓' : '✗'} ${esc(x.label)}${x.required ? '' : ' (không bắt buộc)'}</div>`)
       .join('')}</details>`;
 
   function orderText(id, o) {
@@ -1734,7 +1743,7 @@ function applyDailyUpdate(id, upd, snap, plans) {
     if (s.note) extra.push(esc(s.note));
     if (s.lastError && !busy) extra.push(`<span class="ai-err">Lỗi: ${esc(s.lastError)}</span>${s.retryAt ? ` · thử lại lúc ${fmtTime(s.retryAt)}` : ''}`);
     if (!settings.enabled) extra.push('Tự động đang tắt');
-    else if (s.lastOkAt && !running) extra.push(`Tự động lần kế từ ${fmtTime(s.lastOkAt + settings.intervalHours * HOUR)}`);
+    else if (s.lastOkAt && !running) extra.push(`Tự động lần kế lúc ${fmtTime(nextSlotMs(Math.max(Date.now(), s.dataAt || s.lastOkAt)))}`);
     return `<div class="ai-top">
       <div class="ai-top-text" role="status">${main}${extra.length ? `<div>${extra.join('<br>')}</div>` : ''}</div>
       <button class="ai-btn primary" data-act="load" ${busy || waiting ? 'disabled' : ''}>${busy ? 'Đang tải' : waiting ? 'Đang chờ' : `Tải ${esc(id)}`}</button>
@@ -1796,7 +1805,7 @@ function applyDailyUpdate(id, upd, snap, plans) {
       <div class="ai-field"><label>Giới hạn token/ngày (TPD) gói free (để 0 = không giới hạn theo token ngày)</label>
         <input type="number" id="aiFreeTpd" min="0" step="1000" value="${esc(settings.freeTpd)}"></div>
       <label class="ai-check"><input type="checkbox" id="aiEnabled" ${settings.enabled ? 'checked' : ''}> Tự động cập nhật Hàng ngày khi app đang mở</label>
-      <div class="ai-field"><label>Chu kỳ tự động cập nhật (giờ: 1-24; tăng lên để tiết kiệm lượt free)</label>
+      <div class="ai-field"><label>Tự động cập nhật vào đầu giờ, mỗi N giờ (1-24; tăng lên để tiết kiệm lượt free)</label>
         <input type="number" id="aiIntervalHours" min="1" max="24" step="1" value="${esc(settings.intervalHours)}"></div>
       <label class="ai-check"><input type="checkbox" id="aiNotify" ${settings.notify ? 'checked' : ''}> Thông báo khi xu hướng đổi chiều hoặc có setup mới</label>
       <div class="ai-actions">
@@ -1930,11 +1939,7 @@ function applyDailyUpdate(id, upd, snap, plans) {
     });
     panel.addEventListener('keydown', (e) => {
       if (e.target.tagName !== 'TEXTAREA' && e.target.tagName !== 'INPUT') return;
-      e.stopPropagation(); // không để phím tắt của app bắt chữ đang gõ
-      if (e.target.id === 'aiChatInput' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
-        e.preventDefault();
-        sendChat(view.sym, e.target.value);
-      }
+      e.stopPropagation(); // không để phím tắt của app bắt chữ đang gõ (Enter trong ô trao đổi = xuống dòng)
     });
   }
 
@@ -1961,7 +1966,7 @@ function applyDailyUpdate(id, upd, snap, plans) {
     panel = document.getElementById('msAiHost');
     if (panel) bind();
     render();
-    setInterval(tick, 60000);
+    setInterval(tick, 10000); // kiểm tra dày để chạy sát đầu giờ
     document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
     window.addEventListener('online', tick);
     setTimeout(tick, 8000); // chạy bù sau khi chart chính tải xong
