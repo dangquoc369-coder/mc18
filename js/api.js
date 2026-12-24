@@ -78,15 +78,82 @@ async function fetchWithRetry(url, { timeoutMs = 12000, retries = 1, retryDelayM
 }
 
 /**
- * Khung TỔNG HỢP cho Binance: tải nến base rồi gộp. Tải dư 1 bucket để
- * bucket đầu không bị thiếu nến, sau đó cắt về đúng `limit`.
+ * Khung TỔNG HỢP: tải nến base (nhiều trang nếu cần) rồi gộp. Tải dư 1 bucket,
+ * bỏ bucket đầu nếu thiếu nến con, sau đó cắt về đúng `limit`.
  */
 async function fetchSyntheticKlines(symbol, interval, limit, endTime) {
   const info = SYNTHETIC_TIMEFRAMES[interval];
-  const baseLimit = Math.min(1000, (limit + 1) * info.factor);
-  const baseCandles = await fetchKlinesRaw(symbol, info.base, baseLimit, endTime);
-  const aggregated = aggregateCandles(baseCandles, interval);
+  const cap = getProviderFor(symbol) === 'oanda' ? 5000 : 10000;
+  const baseLimit = Math.min(cap, (limit + 1) * info.factor);
+  const base = await fetchKlinesRaw(symbol, info.base, baseLimit, endTime);
+  const aggregated = aggregateCandles(base, interval);
+  if (aggregated.length > 1 && base[0].time > aggregated[0].time) aggregated.shift();
   return aggregated.length > limit ? aggregated.slice(aggregated.length - limit) : aggregated;
+}
+
+/** Ghép 2 mảng nến theo time (mảng sau ghi đè mảng trước), tăng dần. */
+function mergeCandlesByTime(older, newer) {
+  const map = new Map();
+  older.forEach((c) => map.set(c.time, c));
+  newer.forEach((c) => map.set(c.time, c));
+  return [...map.values()].sort((x, y) => x.time - y.time);
+}
+
+/* ===================== KHO NẾN TRÊN MÁY (IndexedDB) ===================== */
+// Nến đã tải được giữ lại: lần sau nguồn trả thiếu thì vẫn đủ, lịch sử dài dần theo thời gian.
+const KSTORE_MAX_BARS = 5000;
+const KSTORE_MEM = new Map();
+let kstoreDb = null;
+
+function kstoreOpen() {
+  if (!kstoreDb) {
+    kstoreDb = new Promise((resolve) => {
+      try {
+        const req = indexedDB.open('tp_klines', 1);
+        req.onupgradeneeded = () => req.result.createObjectStore('k');
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => resolve(null);
+        setTimeout(() => resolve(null), 1500); // iOS đôi khi treo IndexedDB
+      } catch (e) { resolve(null); }
+    });
+  }
+  return kstoreDb;
+}
+
+async function kstoreGet(key) {
+  if (KSTORE_MEM.has(key)) return KSTORE_MEM.get(key);
+  const db = await kstoreOpen();
+  if (!db) return [];
+  return new Promise((resolve) => {
+    const done = (v) => resolve(Array.isArray(v) ? v : []);
+    try {
+      const req = db.transaction('k').objectStore('k').get(key);
+      req.onsuccess = () => done(req.result);
+      req.onerror = () => done(null);
+    } catch (e) { done(null); }
+    setTimeout(() => done(null), 1500);
+  });
+}
+
+async function kstorePut(key, data) {
+  KSTORE_MEM.set(key, data);
+  const db = await kstoreOpen();
+  if (!db) return;
+  try { db.transaction('k', 'readwrite').objectStore('k').put(data, key); } catch (e) { /* đầy bộ nhớ: bỏ qua */ }
+}
+
+/**
+ * Chỉ ghép với kho khi dữ liệu mới CHỒNG LÊN phần đã lưu (không bao giờ tạo lỗ hổng).
+ * Không chồng (app lâu không mở) -> bỏ phần cũ.
+ */
+async function kstoreMerge(symbol, interval, fresh, limit) {
+  if (!fresh.length) return fresh;
+  const key = `${symbol}|${interval}`;
+  const old = await kstoreGet(key);
+  const overlaps = old.length && fresh[0].time <= old[old.length - 1].time && fresh[fresh.length - 1].time >= old[old.length - 1].time;
+  const all = overlaps ? mergeCandlesByTime(old, fresh) : fresh;
+  kstorePut(key, all.slice(-KSTORE_MAX_BARS));
+  return all.length > limit ? all.slice(-limit) : all;
 }
 
 /* ===================== CACHE + CHỐNG GỌI TRÙNG ===================== */
@@ -118,6 +185,7 @@ function fetchKlines(symbol, interval, limit = 1000, endTime = null) {
   }
 
   const p = fetchKlinesRaw(symbol, interval, limit, null)
+    .then((fresh) => kstoreMerge(symbol, interval, fresh, limit))
     .then((data) => {
       KLINES_CACHE.set(key, { ts: Date.now(), data });
       if (KLINES_CACHE.size > KLINES_CACHE_MAX) {
@@ -142,32 +210,63 @@ async function fetchKlinesRaw(symbol, interval, limit, endTime) {
       `${WORKER_FALLBACK_URL}/api/oanda/klines?symbol=${encodeURIComponent(symbol)}` +
       `&interval=${encodeURIComponent(interval)}&limit=${limit}`;
     if (endTime) url += `&endTime=${endTime}`;
-    let res;
-    try {
-      res = await fetchWithRetry(url, { timeoutMs: 25000, retries: 1, retryDelayMs: 1000 });
-    } catch (err) {
-      throw new Error(`fetchKlines OANDA lỗi: ${err && err.message ? err.message : 'network error'}`);
-    }
-    return await res.json();
+    const load = async () => {
+      try {
+        const res = await fetchWithRetry(url, { timeoutMs: 25000, retries: 1, retryDelayMs: 1000 });
+        return await res.json();
+      } catch (err) {
+        throw new Error(`fetchKlines OANDA lỗi: ${err && err.message ? err.message : 'network error'}`);
+      }
+    };
+    return await load();
   }
 
   // Binance spot / futures
   if (isSyntheticInterval(interval)) {
     return fetchSyntheticKlines(symbol, interval, limit, endTime);
   }
+  return fetchBinancePaged(symbol, provider, interval, limit, endTime);
+}
 
-  const cleanSymbol = getCleanSymbol(symbol);
-  const baseUrl = provider === 'binance_futures' ? 'https://fapi.binance.com' : 'https://api.binance.com';
+/* ===================== BINANCE: NHIỀU TRANG + NGUỒN DỰ PHÒNG ===================== */
+
+const BINANCE_HOSTS = {
+  binance: ['https://api.binance.com', 'https://data-api.binance.vision', 'https://api-gcp.binance.com'],
+  binance_futures: ['https://fapi.binance.com'],
+};
+
+async function fetchBinancePage(provider, query) {
   const path = provider === 'binance_futures' ? '/fapi/v1/klines' : '/api/v3/klines';
-
-  let url = `${baseUrl}${path}?symbol=${cleanSymbol}&interval=${interval}&limit=${limit}`;
-  if (endTime) url += `&endTime=${endTime}`;
-
-  const res = await fetch(url);
-  if (!res.ok) {
-    throw new Error(`fetchKlines Binance (${provider}) lỗi: ${res.status} ${res.statusText}`);
+  let lastErr = null;
+  for (const host of BINANCE_HOSTS[provider]) {
+    try {
+      const res = await fetchWithRetry(`${host}${path}?${query}`, { timeoutMs: 12000, retries: 1 });
+      return await res.json();
+    } catch (err) {
+      lastErr = err;
+      if (err && err.status === 400) break; // sai symbol / khung: đổi host cũng vô ích
+    }
   }
-  const raw = await res.json();
+  throw new Error(`fetchKlines Binance (${provider}) lỗi: ${lastErr && lastErr.message ? lastErr.message : 'network error'}`);
+}
+
+/** Mỗi lần Binance chỉ trả tối đa 1000 (spot) / 1500 (futures) nến -> lùi dần theo endTime. */
+async function fetchBinancePaged(symbol, provider, interval, limit, endTime) {
+  const clean = getCleanSymbol(symbol);
+  const pageMax = provider === 'binance_futures' ? 1500 : 1000;
+  const total = Math.min(limit, 10000);
+  let raw = [];
+  let end = endTime;
+  while (raw.length < total) {
+    const want = Math.min(pageMax, total - raw.length);
+    let url = `symbol=${clean}&interval=${interval}&limit=${want}`;
+    if (end) url += `&endTime=${end}`;
+    const page = await fetchBinancePage(provider, url);
+    if (!page.length) break;
+    raw = page.concat(raw);
+    if (page.length < want) break;
+    end = page[0][0] - 1;
+  }
   // Mỗi phần tử raw: [openTime, open, high, low, close, volume, closeTime, ...]
   return raw.map((k) => ({
     time: Math.floor(k[0] / 1000),

@@ -731,6 +731,7 @@ export default {
       if (!candles || !candles.length) {
         return withCors(Response.json({ error: 'TradingView không trả dữ liệu' }, { status: 502 }));
       }
+      if (candles.partial) KLINES_MEM.delete(cacheKey); // không giữ cache dữ liệu cụt
       return jsonNoStore(candles);
     }
 
@@ -1579,14 +1580,21 @@ async function tvFetchBars(tvSymbol, tvInterval, limit, cutoffSec) {
     const MAX_ROUNDS = 20;
 
     const toArr = () => [...bars.values()].sort((a, b) => a.time - b.time);
-    const finish = (v) => {
+    let idle = null;
+    // complete = false: dừng vì quá giờ / đứt kết nối -> dữ liệu có thể cụt
+    const finish = (v, complete) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      clearTimeout(idle);
       try { ws.close(); } catch (e) {}
+      if (v) v.partial = !complete;
       resolve(v);
     };
-    const timer = setTimeout(() => finish(bars.size ? toArr() : null), 12000);
+    const cut = () => finish(bars.size ? toArr() : null, false);
+    const timer = setTimeout(cut, 20000); // trần cứng
+    const poke = () => { clearTimeout(idle); idle = setTimeout(cut, 8000); }; // im lặng 8s
+    poke();
 
     const enough = () => {
       const arr = toArr();
@@ -1603,6 +1611,7 @@ async function tvFetchBars(tvSymbol, tvInterval, limit, cutoffSec) {
         if (j.m === 'timescale_update' || j.m === 'du') {
           const s = j.p && j.p[1] && j.p[1].sds_1 && j.p[1].sds_1.s;
           if (Array.isArray(s)) {
+            poke();
             for (const x of s) {
               const v = x.v;
               if (!v || v[1] == null) continue;
@@ -1611,7 +1620,7 @@ async function tvFetchBars(tvSymbol, tvInterval, limit, cutoffSec) {
           }
         } else if (j.m === 'series_completed') {
           if (enough() || bars.size === lastSize || rounds >= MAX_ROUNDS) {
-            finish(toArr());
+            finish(toArr(), true);
           } else {
             lastSize = bars.size;
             rounds++;
@@ -1619,12 +1628,12 @@ async function tvFetchBars(tvSymbol, tvInterval, limit, cutoffSec) {
           }
         } else if (j.m === 'symbol_error' || j.m === 'critical_error' || j.m === 'series_error') {
           console.log('[tv] lỗi từ TradingView:', msg.slice(0, 200));
-          finish(bars.size ? toArr() : null);
+          cut();
         }
       }
     });
-    ws.addEventListener('close', () => finish(bars.size ? toArr() : null));
-    ws.addEventListener('error', () => finish(bars.size ? toArr() : null));
+    ws.addEventListener('close', cut);
+    ws.addEventListener('error', cut);
 
     tvSend(ws, 'set_auth_token', ['unauthorized_user_token']);
     tvSend(ws, 'chart_create_session', [cs, '']);
@@ -1656,12 +1665,30 @@ async function fetchOandaKlinesTV(symbol, interval, limit, endTimeMs) {
   const factor = m.mult ? Math.ceil(m.mult / m.secs) : 1;
   const needBase = (limit + 1) * factor;
 
-  let bars = await tvFetchBars(toTradingViewSymbol(symbol), m.tv, needBase, cutoffSec);
+  const tvSymbol = toTradingViewSymbol(symbol);
+  const started = Date.now();
+  let bars = await tvFetchBars(tvSymbol, m.tv, needBase, cutoffSec);
+  let partial = !bars || !!bars.partial;
+  // Cụt / lỗi mà còn thời gian: thử thêm 1 kết nối mới rồi ghép
+  if (partial && Date.now() - started < 9000) {
+    const again = await tvFetchBars(tvSymbol, m.tv, needBase, cutoffSec);
+    if (again) {
+      const map = new Map();
+      (bars || []).concat(again).forEach((b) => map.set(b.time, b));
+      bars = [...map.values()].sort((a, b) => a.time - b.time);
+      partial = !!again.partial;
+    }
+  }
   if (!bars || bars.length === 0) return null;
 
   if (cutoffSec) bars = bars.filter((b) => b.time < cutoffSec);
-  if (m.mult) bars = tvAggregate(bars, m.mult);
-  return bars.slice(-limit);
+  if (m.mult) {
+    bars = tvAggregate(bars, m.mult);
+    if (partial && bars.length > 1) bars.shift(); // bucket đầu có thể thiếu nến con
+  }
+  const out = bars.slice(-limit);
+  out.partial = partial && out.length < limit;
+  return out;
 }
 
 /** Giá realtime + thống kê ngày qua quote session của TradingView. */

@@ -28,7 +28,7 @@ const AiAnalystModule = (function () {
   const RETRY_429_MS = 30 * 60000;
   const STALE_MIN = 150; // nến M5 cuối cũ hơn mức này -> thị trường có thể đang đóng cửa
   const HISTORY_MAX = 24;
-  const DEFAULT_SETTINGS = { enabled: true, intervalHours: 1, model: DEFAULT_MODEL, notify: true, freeRpd: 0, freeTpd: 0 };
+  const DEFAULT_SETTINGS = { enabled: true, intervalHours: 1, model: DEFAULT_MODEL, notify: true, freeRpd: 0, freeTpd: 0, skipSame: false };
   const RESULT_VERSION = 3;
   const CHAT_MAX = 40;
   const CHAT_CONTEXT = 12;
@@ -107,7 +107,7 @@ TÁCH BẠCH HAI LOẠI CẤU TRÚC (bắt buộc, không được nhập nhằn
 - struct_compare.agree = false: nói rõ khung đó đang lệch (hệ thống gì, thường gì), ưu tiên hệ thống nhưng hạ độ tin cậy.
 
 ĐỌC LỊCH SỬ NHỊP, KHÔNG CHỈ ẢNH CHỤP HIỆN TẠI:
-- rsi_waves cho biết 3 nhịp RSI gần nhất của từng khung, kể cả nhịp đã kết thúc. Một khung có thể đã mở rộng -> thu hẹp -> cắt lại WMA45 cách đây nhiều nến: đó là nhịp hồi ĐÃ XONG, phải tính vào kịch bản, không được coi là "chưa có nhịp hồi" chỉ vì RSI hiện tại đã quay lại.
+- rsi_waves cho biết các nhịp RSI gần nhất của từng khung, kể cả nhịp đã kết thúc. Một khung có thể đã mở rộng -> thu hẹp -> cắt lại WMA45 cách đây nhiều nến: đó là nhịp hồi ĐÃ XONG, phải tính vào kịch bản, không được coi là "chưa có nhịp hồi" chỉ vì RSI hiện tại đã quay lại.
 - system.pullback_chain là chuỗi tổng hợp theo chiều xu hướng chính: khung nào đã hồi xong (stage = da_cat_tro_lai_WMA45), khung nhỏ nào đã có CT hệ thống theo xu hướng chính SAU nhịp hồi (main_structure_after_pullback_bars_ago). Đọc pullback_chain.reading trước khi kết luận "chờ hồi".
 - Nếu pullback_chain cho thấy chuỗi đã thành hình mà system.setups rỗng: giải thích vì sao bằng watchlist[].blocking, rows_without_setup và checklist. Không tự nâng thành lệnh.
 `;
@@ -122,6 +122,7 @@ TÁCH BẠCH HAI LOẠI CẤU TRÚC (bắt buộc, không được nhập nhằn
 - rsi.three_lines: mo_rong_tang | mo_rong_giam | thu_hep | dan_xen.
 - fib: thoái lui đo theo cấu trúc (3 nến mỗi bên + đóng cửa xuyên EMA21 (râu không tính) + biên độ đủ lớn). major = sóng cấu trúc chính của xu hướng, recent = nhịp cấu trúc gần nhất; retraced_pct = hồi tại giá đóng, max_retraced_pct = râu hồi sâu nhất, levels = 0.382/0.5/0.618/0.786.
 - MN = khung tháng, W3 = 3 tuần, W2 = 2 tuần.
+- Trường không có giá trị được bỏ khỏi JSON; nến đóng cuối là dòng cuối của recent_candles.
 - recent_candles: [time_utc, o, h, l, c], từ H1 trở lên có thêm cột ema21 và rsi.
 - timeframes[tf].structure_history: kind = he_thong. active[] = xu hướng hệ thống còn hiệu lực (dir up/down, confirmed_bars_ago, origin = điểm bắt đầu xu hướng, key_level = mức phá thì xu hướng mất, pivots_since_origin, first_retrace_pct). events[] = 5 sự kiện xác nhận/phá gần nhất của cả hai chiều. active rỗng nghĩa là khung đó KHÔNG có CT hệ thống.
 - timeframes[tf].struct_compare: system / ordinary / agree.
@@ -634,9 +635,16 @@ CÁCH TRAO ĐỔI
         notes.map((n) => `- [${fmtTime(n.at)}, giá ${n.price}] ${n.note}`).join('\n')
       : '';
     const nowVn = new Date(Date.now() + 7 * HOUR).toISOString().slice(0, 16).replace('T', ' ');
-    const user = `Giờ Việt Nam hiện tại: ${nowVn} (UTC+7).\n\nSỐ LIỆU:\n${JSON.stringify(snapshot)}${prevText}${collabText}`;
-    const text = await geminiGenerate([{ role: 'user', parts: [{ text: user }] }], 'D');
-    return parseResult(text, snapshot, notes.map((n) => n.note).join(' '), prev ? prev.result : null);
+    const user = `Giờ Việt Nam hiện tại: ${nowVn} (UTC+7).\n\nSỐ LIỆU:\n${JSON.stringify(slimSnapshot(snapshot))}${prevText}${collabText}${AiPositions.promptText(id)}`;
+    const contents = [{ role: 'user', parts: [{ text: user }] }];
+    const out = await AiFallback.run({
+      system: PROMPTS.D,
+      contents,
+      primary: modelPath(settings.model),
+      callPrimary: () => geminiGenerate(contents, 'D'),
+      parse: (t) => parseResult(t, snapshot, notes.map((n) => n.note).join(' '), prev ? prev.result : null),
+    });
+    return { ...out.value, model_used: out.model };
   }
 
   const arr = (v) => (Array.isArray(v) ? v : []);
@@ -811,6 +819,112 @@ CÁCH TRAO ĐỔI
     };
   }
 
+  // ===================== TIẾT KIỆM TOKEN =====================
+  // Bản gửi cho AI: CHỈ bỏ thứ trống hoặc trùng, giữ nguyên toàn bộ nến, nhịp RSI, pivot, checklist
+  function prune(v) {
+    if (Array.isArray(v)) return v.map(prune);
+    if (!v || typeof v !== 'object') return v;
+    const out = {};
+    Object.keys(v).forEach((k) => {
+      if (v[k] === null || v[k] === undefined || v[k] === '') return;
+      out[k] = prune(v[k]);
+    });
+    return out;
+  }
+
+  function slimSnapshot(snap) {
+    const s = prune(JSON.parse(JSON.stringify(snap)));
+    Object.values(s.timeframes || {}).forEach((f) => {
+      const rows = f.recent_candles && f.recent_candles.rows;
+      // last_closed trùng dòng cuối recent_candles
+      if (rows && rows.length && f.last_closed) delete f.last_closed;
+    });
+    return s;
+  }
+
+  // Dấu vân tay những gì làm đổi kế hoạch: xu hướng, setup, bước theo dõi, cảnh báo sớm, sideway
+  function fingerprint(snap, id) {
+    const y = snap.system;
+    return JSON.stringify([
+      y.bias, y.daily_bias, y.alignment,
+      y.setups.map((x) => [x.id, x.order.sl]),
+      y.watchlist.filter((w) => w.phase >= 3).map((w) => [w.id, w.phase]).sort(),
+      y.early_warning && y.early_warning.level,
+      y.sideway && y.sideway.degree,
+      (collab[id] || []).map((n) => n.at),
+    ]);
+  }
+
+  const SKIP_MAX_MS = 4 * HOUR; // quá lâu thì vẫn hỏi lại AI
+  function unchanged(id, snap) {
+    const s = state[id] || {};
+    if (!settings.skipSame || !(history[id] || []).length || !s.aiAt || Date.now() - s.aiAt > SKIP_MAX_MS) return false;
+    const h1 = snap.timeframes.H1 && snap.timeframes.H1.atr14;
+    return !!h1 && Math.abs(snap.current_price - s.aiPrice) < 0.6 * h1 && s.aiFp === fingerprint(snap, id);
+  }
+
+  // ===================== LỆNH ĐANG CHẠY (xem ai-positions.js) =====================
+  const fmtR = (r) => `${r > 0 ? '+' : ''}${r}R`;
+  const sideText = (p) => `${p.side.toUpperCase()} ${p.tf}`;
+
+  async function refreshPositions(id) {
+    const ev = await AiPositions.update(id);
+    if (settings.notify && typeof NotificationsModule !== 'undefined') {
+      ev.closed.filter((p) => p.res !== 'huy').forEach((p) =>
+        NotificationsModule.notify(`AI · ${id}`, `${sideText(p)} vào ${p.entry}: ${p.res === 'tp' ? 'đạt TP' : 'chạm SL'} ${p.exit} (${fmtR(p.r)})`));
+      ev.moved.forEach((p) => NotificationsModule.notify(`AI · ${id}`, `${sideText(p)} vào ${p.entry}: dời SL về ${p.sl}`));
+    }
+    return ev;
+  }
+
+  let posCheckedAt = 0;
+  async function watchPositions() {
+    if (running || Date.now() - posCheckedAt < 60000) return;
+    posCheckedAt = Date.now();
+    for (const s of SYMBOLS) {
+      try {
+        await AiPositions.seed(s.id, history[s.id]);
+        if (AiPositions.get(s.id).open.length) {
+          await refreshPositions(s.id);
+          if (!panel || !panel.querySelector('#aiBody details[open]:not(.kz)')) render(); // đang mở mục xem thì không vẽ lại
+        }
+      } catch (e) { console.warn('[AI] theo dõi lệnh lỗi', s.id, e); }
+    }
+  }
+
+  function renderPositions(id) {
+    const b = AiPositions.get(id);
+    const st = AiPositions.stats(id);
+    if (!b.open.length && !b.closed.length) return '';
+    let html = b.open.length ? '<div class="ai-sec">Lệnh đang chạy</div>' : '';
+    html += b.open.map((p) => {
+      const r = AiPositions.rAt(p, p.last);
+      const passed = p.tps.filter((t) => p.filled && p.mfe >= t.r).length;
+      return `<div class="ai-order ${p.side}">
+        <div class="ai-order-top">
+          <span class="ai-side ${p.side}">${esc(sideText(p))}</span>
+          <span class="ai-chip">${p.filled ? `<b>${esc(fmtR(r))}</b>` : 'Chờ khớp'}</span>
+          <span class="ai-chip">Cao nhất ${esc(fmtR(p.mfe))}</span>
+          <button class="ai-copy" data-act="dropPos" data-key="${esc(p.key)}">Bỏ theo dõi</button>
+        </div>
+        <div class="ai-order-px">
+          <span>Vào <b>${esc(p.entry)}</b></span>
+          <span>SL <b class="sl">${esc(p.sl)}</b></span>
+          ${p.tps.map((t, n) => `<span>TP${n + 1} ${esc(t.price)} (${esc(t.r)}R)${n < passed ? ' ✓' : ''}</span>`).join('')}
+        </div>
+        <div class="ms-muted">Mở ${fmtTime(p.openedAt * 1000)} · SL gốc ${esc(p.sl0)} · dời theo cấu trúc ${esc(p.trailTf)} · giá ${esc(p.last)}</div>
+        ${p.best.entry !== p.entry ? `<div class="ms-muted">Entry đẹp nhất từng đủ điều kiện: <b>${esc(p.best.entry)}</b> (${fmtTime(p.best.at * 1000)})</div>` : ''}
+      </div>`;
+    }).join('');
+    if (st.n) html += `<div class="ai-p ms-muted">Đã đóng ${st.n} lệnh: ${st.win} lãi / ${st.loss} không lãi · tổng ${esc(fmtR(st.totalR))} (chưa tính spread)</div>`;
+    const done = b.closed.filter((p) => p.res !== 'huy').slice(-10).reverse();
+    if (done.length) {
+      html += `<details><summary>Lệnh đã đóng gần đây</summary>${done.map((p) =>
+        `<div class="ai-p">${esc(sideText(p))} vào ${esc(p.entry)} → ${p.res === 'tp' ? 'TP' : 'SL'} ${esc(p.exit)} · <b>${esc(fmtR(p.r))}</b> · cao nhất ${esc(fmtR(p.mfe))} · ${fmtTime(p.closedAt * 1000)}</div>`).join('')}</details>`;
+    }
+    return html;
+  }
+
   // ===================== CHẠY PHÂN TÍCH =====================
   // Mốc tự động là đầu giờ (chu kỳ N giờ: các mốc cách nhau N giờ), không tính từ lần cập nhật trước
   const SLOT_DELAY = 10000; // chờ 10 giây sau đầu giờ cho nguồn kịp đóng nến
@@ -847,22 +961,50 @@ CÁCH TRAO ĐỔI
       return;
     }
 
+    await AiPositions.seed(id, list);
+    await refreshPositions(id); // chấm TP / SL, dời SL: không tốn token
+    if (!manual && unchanged(id, snap)) {
+      state[id] = {
+        ...(state[id] || {}), lastOkAt: Date.now(), dataAt: startedAt, retryAt: 0, lastError: null,
+        note: `Thị trường chưa đổi đáng kể từ ${fmtTime(state[id].aiAt)} - giữ nhận định, không gọi AI (tiết kiệm token).`,
+      };
+      return;
+    }
+
     progress = `${id}: đang hỏi Gemini...`;
     render();
     const prev = list[0] || null;
-    const result = await callGemini(snap, prev, id);
+    const prevAi = list.find((h) => h.source !== 'code') || null;
+    let result;
+    let usedModel = 'chỉ có code';
+    let aiError = '';
+    try {
+      result = await callGemini(snap, prevAi, id);
+      usedModel = result.model_used;
+    } catch (err) {
+      aiError = err.message || String(err);
+      result = parseResult(AiFallback.stub(snap), snap, '', prevAi && prevAi.result);
+    }
     const hasCollab = (collab[id] || []).length > 0;
     const entry = {
       at: Date.now(),
-      source: hasCollab ? 'ai+human' : 'ai',
-      model: modelPath(settings.model),
+      source: aiError ? 'code' : hasCollab ? 'ai+human' : 'ai',
+      model: usedModel,
       price: snap.current_price,
       result,
       snapshot: snap,
     };
-    // chỉ giữ snapshot của lần mới nhất để tiết kiệm bộ nhớ
-    history[id] = [entry, ...list.map(({ snapshot, ...rest }) => rest)].slice(0, HISTORY_MAX);
-    state[id] = { ...(state[id] || {}), lastOkAt: Date.now(), dataAt: startedAt, retryAt: 0, lastError: null, note: '' };
+    // chỉ giữ snapshot của lần mới nhất; không chồng nhiều bản "chỉ có code"
+    const older = list.filter((h) => !(aiError && h.source === 'code'));
+    history[id] = [entry, ...older.map(({ snapshot, ...rest }) => rest)].slice(0, HISTORY_MAX);
+    state[id] = {
+      ...(state[id] || {}), lastOkAt: Date.now(), dataAt: startedAt, retryAt: 0, lastError: null,
+      note: aiError ? `AI không trả lời, đang dùng bản code. ${aiError}` : '',
+      aiAt: aiError ? 0 : Date.now(), aiPrice: snap.current_price, aiFp: fingerprint(snap, id),
+    };
+    const hadSide = new Set(AiPositions.get(id).open.map((p) => p.side));
+    AiPositions.register(id, result.orders, entry.at);
+    await refreshPositions(id);
     if (view.sym === id) view.sel = 0;
 
 
@@ -878,8 +1020,8 @@ if (settings.notify && typeof NotificationsModule !== 'undefined') {
   const old = new Set(((prev && prev.result.orders) || []).map((o) => o.id));
 
   result.orders
-    .filter((o) => o.verdict !== 'wait' && !old.has(o.id))
-    .forEach((o) => NotificationsModule.notify(title, `Setup mới: ${o.side.toUpperCase()} ${o.entry_tf} vào ${o.entry}, SL ${o.sl} (hạng ${o.grade})`));
+    .filter((o) => o.verdict !== 'wait' && !old.has(o.id) && !hadSide.has(o.side))
+    .forEach((o) => NotificationsModule.notify(title, `Setup mới: ${o.side.toUpperCase()} ${o.entry_tf} vào ${o.entry}, SL ${o.sl} (hạng ${o.grade})${o.verdict === 'unreviewed' ? ' · AI chưa duyệt' : ''}`));
 
   // Báo sớm: dòng vừa vào bước 4
   // Cấu trúc thường khung entry đã theo chiều, chỉ còn chờ cấu trúc hệ thống
@@ -913,7 +1055,6 @@ if (settings.notify && typeof NotificationsModule !== 'undefined') {
       return;
     }
     if (!getKey()) { render(); return; }
-    if (!manual && getQuotaBucket(settings.model).exhaustedDay === ptDate()) return;
     const jobs = onlyId ? [onlyId] : SYMBOLS.map((s) => s.id).filter((id) => isDue(id));
     if (!jobs.length) return;
     running = true;
@@ -1309,11 +1450,17 @@ function applyDailyUpdate(id, upd, snap, plans) {
       contents.push({
         role: 'user',
         parts: [{
-          text: `Giờ Việt Nam: ${nowVn}. Số liệu mới nhất của ${id} (thay cho mọi số liệu cũ):\n${JSON.stringify(snap)}\n\nBẢN HÀNG NGÀY HIỆN TẠI (current_daily_plan):\n${JSON.stringify(dailyCtx)}\n\nTIN NHẮN CỦA TRADER:\n${text}`,
+          text: `Giờ Việt Nam: ${nowVn}. Số liệu mới nhất của ${id} (thay cho mọi số liệu cũ):\n${JSON.stringify(slimSnapshot(snap))}\n\nBẢN HÀNG NGÀY HIỆN TẠI (current_daily_plan):\n${JSON.stringify(dailyCtx)}\n\nTIN NHẮN CỦA TRADER:\n${text}`,
         }],
       });
       const said = [...recent.filter((m) => m.role === 'user').map((m) => m.text), text].join(' ');
-      const res = parseChat(await geminiGenerate(contents, 'C'), snap, said);
+      const { value: res } = await AiFallback.run({
+        system: PROMPTS.C,
+        contents,
+        primary: modelPath(settings.model),
+        callPrimary: () => geminiGenerate(contents, 'C'),
+        parse: (t) => parseChat(t, snap, said),
+      });
       const syncReason = applyDailyUpdate(id, res.daily_update, snap, res.plans);
       chats[id] = [
         ...chats[id],
@@ -1555,7 +1702,12 @@ function applyDailyUpdate(id, upd, snap, plans) {
       html += `<div class="ai-p ms-muted">${r.stale ? 'Thị trường có vẻ đóng cửa, không đưa lệnh.' : 'Chưa có setup đạt đủ điều kiện bắt buộc. Ưu tiên đứng ngoài chờ.'}</div>`;
     }
     html += r.orders
-      .map((o, k) => `<div class="ai-order ${o.side}">
+      .map((o, k) => {
+        const held = AiPositions.get(view.sym).open.find((p) => p.side === o.side);
+        if (held) {
+          return held.setup === o.id && held.entry === o.entry ? '' : `<div class="ai-p ms-muted">Tín hiệu ${esc(o.side.toUpperCase())} ${esc(o.entry_tf)} tại ${esc(o.entry)}: cùng chiều lệnh đang chạy (vào ${esc(held.entry)}), không mở thêm.</div>`;
+        }
+        return `<div class="ai-order ${o.side}">
           <div class="ai-order-top">
             <span class="ai-side ${o.side}">${esc(orderLabel(o))}</span>
             <span class="ai-chip">Hạng ${esc(o.grade)}</span>
@@ -1579,7 +1731,8 @@ function applyDailyUpdate(id, upd, snap, plans) {
           ${o.exit_early_if ? `<div class="ms-muted">Thoát sớm nếu: ${esc(o.exit_early_if)}</div>` : ''}
           ${o.management.map((m) => `<div class="ms-muted">• ${esc(m)}</div>`).join('')}
           ${checklistHtml(o.checklist)}
-        </div>`)
+        </div>`;
+      })
       .join('');
 
     if (r.watchlist.length) {
@@ -1706,6 +1859,7 @@ function applyDailyUpdate(id, upd, snap, plans) {
       <p class="ai-p">${esc(r.summary)}${mark(r, 'summary')}</p>
       ${r.out_of_phase ? `<div class="ai-p ms-muted">${esc(r.out_of_phase)}</div>` : ''}
       ${r.day_plan ? `<div class="ai-sec">Kế hoạch hành động${mark(r, 'day_plan')}</div><div class="ai-plan">${esc(r.day_plan)}</div>` : ''}
+      ${renderPositions(id)}
       ${renderOrders(e)}
       ${r.scenarios.length ? `<div class="ai-sec">Kịch bản ưu tiên${mark(r, 'scenarios')}</div>` : ''}
       ${r.scenarios
@@ -1808,6 +1962,7 @@ function applyDailyUpdate(id, upd, snap, plans) {
       <div class="ai-field"><label>Tự động cập nhật vào đầu giờ, mỗi N giờ (1-24; tăng lên để tiết kiệm lượt free)</label>
         <input type="number" id="aiIntervalHours" min="1" max="24" step="1" value="${esc(settings.intervalHours)}"></div>
       <label class="ai-check"><input type="checkbox" id="aiNotify" ${settings.notify ? 'checked' : ''}> Thông báo khi xu hướng đổi chiều hoặc có setup mới</label>
+      <label class="ai-check"><input type="checkbox" id="aiSaver" ${settings.skipSame ? 'checked' : ''}> Tiết kiệm token: bỏ qua lần tự động nếu thị trường chưa đổi (tối đa 4 giờ, AI sẽ không đọc lại nến trong thời gian đó)</label>
       <div class="ai-actions">
         <button class="ai-btn primary" data-act="save">Lưu</button>
         <button class="ai-btn" data-act="back">Quay lại</button>
@@ -1885,6 +2040,10 @@ function applyDailyUpdate(id, upd, snap, plans) {
     else if (act === 'sym') { view.sym = t.dataset.id; view.sel = 0; chatError = ''; render(true); }
     else if (act === 'daily' || act === 'gotoDaily') { view.chat = false; view.sel = 0; render(true); }
     else if (act === 'chat') { view.chat = true; render(true); }
+    else if (act === 'dropPos') {
+      const btn = e.target.closest('[data-act="dropPos"]');
+      if (window.confirm('Bỏ theo dõi lệnh này?')) { AiPositions.remove(view.sym, btn.dataset.key); render(true); }
+    }
     else if (act === 'send') sendChat(view.sym, panel.querySelector('#aiChatInput').value);
     else if (act === 'clearChat') {
       if (confirm(`Xoá hội thoại ${view.sym}?`)) { chats[view.sym] = []; chatError = ''; saveChats(); render(true); }
@@ -1922,6 +2081,7 @@ function applyDailyUpdate(id, upd, snap, plans) {
       const ih = Math.round(Number(panel.querySelector('#aiIntervalHours').value));
       settings.intervalHours = Number.isFinite(ih) ? Math.max(1, Math.min(24, ih)) : DEFAULT_SETTINGS.intervalHours;
       settings.notify = panel.querySelector('#aiNotify').checked;
+      settings.skipSame = panel.querySelector('#aiSaver').checked;
       saveSettings();
       view.mode = 'main';
       Object.keys(state).forEach((k) => { if (state[k] && typeof state[k] === 'object') { state[k].retryAt = 0; state[k].lastError = null; } });
@@ -1967,6 +2127,7 @@ function applyDailyUpdate(id, upd, snap, plans) {
     if (panel) bind();
     render();
     setInterval(tick, 10000); // kiểm tra dày để chạy sát đầu giờ
+    setInterval(watchPositions, 10000); // giá / R / TP / SL của lệnh đang chạy (không gọi AI)
     document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
     window.addEventListener('online', tick);
     setTimeout(tick, 8000); // chạy bù sau khi chart chính tải xong

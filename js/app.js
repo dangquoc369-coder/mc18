@@ -27,7 +27,7 @@
 
 (async function App() {
   const KLINES_LIMIT = 1000;
-  const OANDA_INITIAL_LIMIT = 500;
+  const OANDA_INITIAL_LIMIT = 1000;
 
   const paneInstances = {}; // paneId -> ChartModule instance
   const trendRefInstances = {}; // paneId -> TrendReferenceModule instance
@@ -73,6 +73,7 @@
     EventBus.on('pane:timeframeChanged', onPaneSymbolOrTimeframeChanged);
     EventBus.on('kline:update:htf', onHigherTFKlineUpdate);
     EventBus.on('kline:update:sl', onSLKlineUpdate);
+    EventBus.on('kline:resync', onKlineResync);
     EventBus.on('pane:breakoutConfigChanged', onBreakoutConfigChanged);
     EventBus.on('layout:changed', onLayoutChanged);
     EventBus.on('pane:needMoreHistory', onNeedMoreHistory);
@@ -195,7 +196,7 @@
    * Bắn SONG SONG: nến chính + nến khung cao + ticker. Vẽ chart ngay khi có
    * nến chính; khung cao/ticker về sau sẽ cập nhật tiếp.
    */
-  async function loadPaneAll(paneId, instance) {
+  async function loadPaneAll(paneId, instance, attempt = 1) {
     const pane = Store.getPane(paneId);
     if (!pane) return;
     const { symbol, timeframe } = pane;
@@ -221,7 +222,15 @@
       const statusEl = document.getElementById(`${paneId}-status`);
       if (statusEl && isPaneCurrent(paneId, symbol, timeframe)) {
         statusEl.className = 'connection-status disconnected';
-        statusEl.textContent = 'Lỗi tải dữ liệu';
+        statusEl.textContent = attempt < 4 ? 'Lỗi tải dữ liệu, đang thử lại...' : 'Lỗi tải dữ liệu';
+      }
+      if (!isPaneCurrent(paneId, symbol, timeframe)) return;
+      instance.clearData(); // không để chart cũ nằm dưới tên symbol/khung mới
+      if (attempt < 4) {
+        setTimeout(() => {
+          // chỉ thử lại nếu vẫn đúng symbol/khung và chưa có lượt tải nào khác nạp được nến
+          if (isPaneCurrent(paneId, symbol, timeframe) && !instance.getCandles().length) loadPaneAll(paneId, instance, attempt + 1);
+        }, 3000 * attempt);
       }
       return;
     }
@@ -278,6 +287,9 @@
 
       // Đã đổi symbol/timeframe trong lúc chờ -> bỏ kết quả.
       if (!isPaneCurrent(paneId, symbol, timeframe)) return;
+      // Chart đã được nạp lại trong lúc chờ -> ghép vào sẽ tạo lỗ hổng
+      const first = instance.getCandles()[0];
+      if (!first || first.time !== oldest.time) return;
 
       if (!older || older.length === 0) {
         instance.setNoMoreOlder(true);
@@ -286,10 +298,9 @@
         instance.prependCandles(older);
         const added = instance.getCandles().length - before;
         Store.setPaneCandles(paneId, instance.getCandles());
-        // Khung gom luôn ra ít hơn KLINES_LIMIT nên chỉ dừng khi không nối thêm được gì
-        if (added === 0 || (!isSyntheticInterval(timeframe) && older.length < KLINES_LIMIT)) {
-          instance.setNoMoreOlder(true);
-        }
+        // Một lần trả ít nến chưa chắc đã hết lịch sử (nguồn có thể trả cụt):
+        // chỉ dừng khi không nối thêm được gì
+        if (added === 0) instance.setNoMoreOlder(true);
         // Nến entry đã lùi xa hơn -> tải thêm nến trailing cho phủ tới đó
         await extendTrailHistory(paneId, instance, symbol, timeframe);
       }
@@ -300,6 +311,31 @@
       if (statusEl && isPaneCurrent(paneId, symbol, timeframe)) {
         statusEl.textContent = previousStatusText || '';
       }
+    }
+  }
+
+  /** Vừa tải bù nến chính -> tải lại cả khung cao, khung SL và trend tham khảo (cũng bị hụt nến). */
+  async function onKlineResync({ paneId, symbol, interval }) {
+    const instance = paneInstances[paneId];
+    if (!instance || !isPaneCurrent(paneId, symbol, interval)) return;
+    scheduleTrendRefLoad(paneId, 1500);
+
+    const higherTF = ChartModule.getHigherTimeframeFor(interval);
+    const pane = Store.getPane(paneId);
+    const slTf = pane.slMode === 'custom' ? pane.slTimeframe : null;
+    try {
+      if (higherTF) {
+        const htf = await fetchKlines(symbol, higherTF, getInitialLimit(symbol));
+        if (!isPaneCurrent(paneId, symbol, interval)) return;
+        instance.setHigherTFCandles(htf);
+      }
+      if (slTf) {
+        const sl = await fetchKlines(symbol, slTf, KLINES_LIMIT);
+        if (!isPaneCurrent(paneId, symbol, interval)) return;
+        instance.setSLCandles(sl);
+      }
+    } catch (err) {
+      console.warn(`[${paneId}] Lỗi tải bù khung cao / SL:`, err);
     }
   }
 

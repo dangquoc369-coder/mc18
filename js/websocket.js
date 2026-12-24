@@ -120,6 +120,7 @@ function connectKlineStream(paneId, symbol, interval) {
 
   socket.onopen = () => {
     EventBus.emit('ws:status', { paneId, status: 'connected' });
+    if (entry.needsResync) { entry.needsResync = false; resyncPaneKlines(paneId); }
   };
 
   socket.onmessage = (event) => {
@@ -137,6 +138,7 @@ function connectKlineStream(paneId, symbol, interval) {
     if (entry.klineSocket !== socket) return;
     if (!entry.intentionalClose) {
       EventBus.emit('ws:status', { paneId, status: 'disconnected' });
+      entry.needsResync = true; // nối lại xong phải tải bù nến đã lỡ
       entry.klineReconnectTimer = setTimeout(() => {
         connectKlineStream(paneId, symbol, interval);
       }, 2000);
@@ -334,7 +336,7 @@ const OANDA_BACKOFF_BASE_MS = 3000;     // nền cho backoff khi lỗi (trước
 
 const OANDA_FAIL_LIMIT = 3; // số lần lỗi LIÊN TIẾP mới báo "mất kết nối"
 const OANDA_BACKOFF_MAX_MS = 30000;
-const OANDA_CATCHUP_BARS = 60; // số nến xin lại sau lỗi / sau khi tab ẩn lâu
+const OANDA_CATCHUP_BARS = 100; // số nến xin lại sau lỗi / sau khi tab ẩn lâu
 const OANDA_CATCHUP_AFTER_HIDDEN_MS = 20000;
 
 const oandaHubs = new Map(); // symbol -> hub
@@ -421,6 +423,7 @@ async function oandaTick(hub) {
     hub.skipUntil = 0;
     hub.catchup = false;
     hub.down = false;
+    if (catchup) hub.subs.forEach((s) => { if (s.key === 'kline') resyncPaneKlines(s.paneId); });
 
     const quote = data && data.__quote ? data.__quote : null;
     const after = Date.now();
@@ -776,6 +779,7 @@ function forceReconnectStaleStream(paneId, key) {
 
   if (key === 'kline' && entry.meta.kline) {
     const m = entry.meta.kline;
+    entry.needsResync = true;
     connectKlineStream(paneId, m.symbol, m.interval);
   } else if (key === 'ticker' && entry.meta.ticker) {
     const m = entry.meta.ticker;
@@ -842,4 +846,47 @@ if (typeof document !== 'undefined') {
       runStaleWatchdog();
     }
   });
+}
+/* =====================================================================
+ * TẢI BÙ NẾN: sau khi mất mạng / tắt màn hình / nối lại, lấy lại nến gần nhất
+ * qua REST để chart ghép vào (sự kiện 'kline:resync').
+ * ===================================================================== */
+
+const RESYNC_BARS = 500;
+const RESYNC_AFTER_HIDDEN_MS = 20000;
+const resyncBusy = new Set();
+
+async function resyncPaneKlines(paneId, attempt = 1) {
+  const entry = connections.get(paneId);
+  const m = entry && entry.meta.kline;
+  if (!m || resyncBusy.has(paneId)) return;
+  resyncBusy.add(paneId);
+  let failed = false;
+  try {
+    const candles = await fetchKlinesRaw(m.symbol, m.interval, RESYNC_BARS, null);
+    const cur = entry.meta.kline;
+    if (cur && cur.symbol === m.symbol && cur.interval === m.interval) {
+      EventBus.emit('kline:resync', { paneId, symbol: m.symbol, interval: m.interval, candles });
+    }
+  } catch (err) {
+    failed = true;
+    console.warn('[resync]', paneId, err && err.message ? err.message : err);
+  } finally {
+    resyncBusy.delete(paneId);
+  }
+  if (failed && attempt < 4) setTimeout(() => resyncPaneKlines(paneId, attempt + 1), 4000 * attempt);
+}
+
+function resyncAllPanes() {
+  connections.forEach((entry, paneId) => resyncPaneKlines(paneId));
+}
+
+if (typeof document !== 'undefined') {
+  let hiddenAt = null;
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') { hiddenAt = Date.now(); return; }
+    if (hiddenAt && Date.now() - hiddenAt > RESYNC_AFTER_HIDDEN_MS) resyncAllPanes();
+    hiddenAt = null;
+  });
+  window.addEventListener('online', () => setTimeout(resyncAllPanes, 1500));
 }

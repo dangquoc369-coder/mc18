@@ -1577,11 +1577,11 @@ function evaluateRow(A, row, dir, mode, price, px, opt = {}) {
       return cache[k];
     };
     return async (tf) => {
-      const direct = await raw(tf, rank(tf) >= rank('D3') ? 300 : 500);
+      const direct = await raw(tf, 1000); // nến chỉ để code tính, không tốn token
       if (spacingOk(direct, TF[tf].sec)) return { candles: direct };
       const base = TF[tf].base;
       if (!base) return { candles: null };
-      const src = await raw(base, 1000); // Binance Spot trả tối đa 1000 nến/lần
+      const src = await raw(base, 3000); // api.js tự tải nhiều trang
       if (!src || !src.length) return { candles: null };
       const agg = aggregate(src, bucketKey(tf, off));
       return agg.length >= MIN_CANDLES ? { candles: agg, derived: base } : { candles: null };
@@ -1668,7 +1668,29 @@ function evaluateRow(A, row, dir, mode, price, px, opt = {}) {
     D: UNIFIED_MODE.tfs.map((t) => ({ label: t, interval: TF[t].iv })),
   };
 
+  /** Mức dời SL sau mỗi nến khung trailing đã đóng kể từ sinceSec (cùng công thức với trail.level). */
+  async function trailSteps(symbol, tf, side, sinceSec) {
+    const d = await loader(symbol, offsetFor(getProviderFor(symbol)))(tf);
+    if (!d.candles) return null;
+    const closed = d.candles.slice(0, -1);
+    const dir = side === 'buy' ? 1 : -1;
+    const steps = [];
+    let last = sinceSec;
+    for (let k = Math.max(60, closed.length - 300); k < closed.length; k++) {
+      const end = closed[k].time + TF[tf].sec;
+      if (end <= sinceSec) continue;
+      const v = view({ [tf]: analyzeBoth(closed.slice(Math.max(0, k - 999), k + 1)) }, tf, dir);
+      if (v && v.st.trend === 1) {
+        const lvl = nearestStop(v, v.c[v.i].close).price - CFG.slBufferAtr * v.atr;
+        steps.push({ t: end, level: lvl * dir });
+      }
+      last = end;
+    }
+    return { steps, last };
+  }
+
   return {
+    trailSteps,
     buildSnapshot,
     snapshotTF,
     MAIN_TFS: TF_SETS.ALL,

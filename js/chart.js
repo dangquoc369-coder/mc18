@@ -851,6 +851,8 @@ if (performance.now() < suppressFutureUntil) return;
       low: Math.min(old.low, candle.low),
       volume: Math.max(old.volume, candle.volume),
     };
+  } else if (currentCandles.length && candle.time > currentCandles[0].time) {
+    mergeCandles([candle]); // nến đến muộn còn thiếu giữa chart -> chèn vào, không bỏ
   }
   return;
 }
@@ -877,6 +879,57 @@ if (performance.now() < suppressFutureUntil) return;
         renderFutureTimes();
       }
       scheduleRecompute(true);
+    }
+
+    /** Ghép nến tải bù vào chart: lấp chỗ thiếu, giữ nguyên vị trí đang xem. */
+    function mergeCandles(list) {
+      if (!candleSeries || !currentCandles.length || !list || !list.length) return;
+      const oldLen = currentCandles.length;
+      const oldLast = currentCandles[oldLen - 1];
+      let next;
+      let added = 0;
+      if (list[0].time > oldLast.time) {
+        if (list.length < 2) return;
+        next = list.slice(); // đứt quá xa: thay bằng đoạn liền mạch mới, lịch sử cũ tải lại khi kéo
+        resetHistoryFlags();
+        added = next.length - oldLen;
+      } else {
+        const map = new Map(currentCandles.map((c) => [c.time, c]));
+        let changed = false;
+        list.forEach((c) => {
+          if (c.time < currentCandles[0].time) return;
+          const old = map.get(c.time);
+          if (!old) { map.set(c.time, c); added++; changed = true; return; }
+          // nến đang chạy: giữ giá đóng realtime, chỉ nới high/low
+          const v = c.time === oldLast.time
+            ? { ...old, open: c.open, high: Math.max(old.high, c.high), low: Math.min(old.low, c.low), volume: Math.max(old.volume, c.volume) }
+            : c;
+          if (v.open !== old.open || v.high !== old.high || v.low !== old.low || v.close !== old.close) changed = true;
+          map.set(c.time, v);
+        });
+        if (!changed) return;
+        next = [...map.values()].sort((a, b) => a.time - b.time);
+      }
+
+      const timeScale = chart.timeScale();
+      const range = timeScale.getVisibleLogicalRange();
+      currentCandles = next;
+      candleSeries.setData(next.map((c) => ({ time: c.time, open: c.open, high: c.high, low: c.low, close: c.close })));
+      volumeSeries.setData(next.map((c) => ({ time: c.time, value: c.volume, color: c.close >= c.open ? VOLUME_UP : VOLUME_DOWN })));
+      Store.setPaneCandles(paneId, next);
+      renderFutureTimes();
+      renderIndicators(currentCandles);
+      runBreakout();
+      if (range && range.to >= oldLen - 1) {
+        timeScale.setVisibleLogicalRange({ from: range.from + added, to: range.to + added });
+      }
+    }
+
+    function handleKlineResync({ paneId: sourcePaneId, symbol, interval, candles }) {
+      if (sourcePaneId !== paneId) return;
+      const p = Store.getPane(paneId);
+      if (!p || p.symbol !== symbol || p.timeframe !== interval) return;
+      mergeCandles(candles);
     }
 
     /** Áp màu chart (nền/lưới/chữ/viền trục) theo theme hiện tại. */
@@ -1047,6 +1100,7 @@ if (performance.now() < suppressFutureUntil) return;
       });
 
       EventBus.on('kline:update', handleKlineUpdate);
+      EventBus.on('kline:resync', handleKlineResync);
       EventBus.on('alerts:changed', renderAlertLines);
       EventBus.on('theme:changed', handleThemeChanged);
       EventBus.on('chart:appearanceChanged', handleAppearanceChanged);
@@ -2338,6 +2392,7 @@ function mergeMaTrailCandles(latest) {
 
     function destroy() {
       EventBus.off('kline:update', handleKlineUpdate);
+      EventBus.off('kline:resync', handleKlineResync);
       EventBus.off('alerts:changed', renderAlertLines);
       EventBus.off('theme:changed', handleThemeChanged);
       EventBus.off('pane:symbolChanged', handleSymbolChangedForDrawing);
