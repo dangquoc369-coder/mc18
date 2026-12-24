@@ -917,7 +917,7 @@ function candleSources(symbol) {
 async function fetchAlertCandles(symbol) {
   try {
     if (isGoldAlias(symbol)) {
-      return await fetchOandaKlinesTV('XAUUSD', '1m', 6, null);
+    return await fetchOandaKlinesTV(isOandaSymbol(symbol) ? symbol : 'XAUUSD', '1m', 6, null);
     }
     for (const src of candleSources(symbol)) {
       if ((DEAD_SOURCE_UNTIL.get(src.name) || 0) > Date.now()) continue;
@@ -1504,9 +1504,11 @@ const TV_INTERVAL_MAP = {
   '3d':  { tv: '1D',  secs: 86400, mult: 259200 },
 };
 
+const OANDA_LIST = ['XAUUSD', 'XAGUSD', 'EURUSD', 'GBPUSD', 'AUDUSD', 'NZDUSD', 'USDJPY', 'USDCAD', 'USDCHF', 'EURJPY', 'GBPJPY'];
+
 function isOandaSymbol(symbol) {
   const s = String(symbol || '').trim().toUpperCase();
-  return s === 'XAUUSD' || s === 'GOLD' || s.startsWith('OANDA:') || s.endsWith(':OANDA');
+  return OANDA_LIST.includes(s) || s === 'GOLD' || s.startsWith('OANDA:') || s.endsWith(':OANDA');
 }
 
 function toTradingViewSymbol(symbol) {

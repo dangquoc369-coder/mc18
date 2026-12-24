@@ -30,6 +30,21 @@ function getCleanSymbol(symbol) {
   return symbol;
 }
 
+const OANDA_SYMBOLS = {
+  XAUUSD: 'Gold', XAGUSD: 'Silver',
+  EURUSD: 'Euro / US Dollar', GBPUSD: 'Pound / US Dollar', AUDUSD: 'Aussie / US Dollar',
+  NZDUSD: 'Kiwi / US Dollar', USDJPY: 'US Dollar / Yen', USDCAD: 'US Dollar / Canadian',
+  USDCHF: 'US Dollar / Franc', EURJPY: 'Euro / Yen', GBPJPY: 'Pound / Yen',
+};
+
+/** Số chữ số lẻ hiển thị trên chart. */
+function getPriceFormat(symbol) {
+  const s = String(symbol || '').toUpperCase().replace('OANDA:', '');
+  let p = 2;
+  if (s === 'XAGUSD' || (OANDA_SYMBOLS[s] && s.endsWith('JPY'))) p = 3;
+  else if (OANDA_SYMBOLS[s] && s !== 'XAUUSD') p = 5;
+  return { type: 'price', precision: p, minMove: Number((10 ** -p).toFixed(p)) };
+}
 /**
  * Nhà cung cấp dữ liệu cho symbol:
  *  - XAUUSD / GOLD / OANDA:... -> 'oanda'
@@ -39,7 +54,7 @@ function getCleanSymbol(symbol) {
 function getProviderFor(symbol) {
   if (!symbol) return 'oanda';
   const s = String(symbol).trim().toUpperCase();
-  if (s === 'XAUUSD' || s === 'GOLD' || s.startsWith('OANDA:') || s.endsWith(':OANDA')) {
+  if (OANDA_SYMBOLS[s] || s === 'GOLD' || s.startsWith('OANDA:') || s.endsWith(':OANDA')) {
     return 'oanda';
   }
   if (symbol.endsWith('_PERP') || symbol === 'XAUUSDT') {
@@ -400,19 +415,11 @@ async function fetchAllSymbols() {
   }
 }
 
-/** Tìm symbol OANDA - hiện chỉ hỗ trợ vàng (XAUUSD), không cần gọi mạng. */
 async function searchOandaSymbols(query) {
   if (!query) return [];
-  const q = query.trim().toUpperCase();
-  if (['XAU', 'GOLD', 'VÀNG', 'VANG'].some((k) => q.includes(k))) {
-    return [
-      {
-        id: 'OANDA:XAUUSD',
-        symbol: 'XAUUSD',
-        description: 'Gold (OANDA CFD)',
-        exchange: 'OANDA',
-      },
-    ];
-  }
-  return [];
+  let q = query.trim().toUpperCase().replace('/', '');
+  if (['GOLD', 'VÀNG', 'VANG'].some((k) => q.includes(k))) q = 'XAU';
+  return Object.keys(OANDA_SYMBOLS)
+    .filter((s) => s.includes(q) || OANDA_SYMBOLS[s].toUpperCase().includes(q))
+    .map((s) => ({ id: `OANDA:${s}`, symbol: s, description: `${OANDA_SYMBOLS[s]} (OANDA CFD)`, exchange: 'OANDA' }));
 }

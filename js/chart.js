@@ -214,9 +214,9 @@ function stepTime(t, tf, fallbackStep) {
     };
   }
 
-  /** Giống str.tostring(price, '#.###') của Pine: tối đa 3 số lẻ, bỏ số 0 thừa. */
   function formatLadderPrice(p) {
-    return String(Math.round(p * 1000) / 1000);
+    const k = Math.abs(p) < 10 ? 100000 : 1000;
+    return String(Math.round(p * k) / k);
   }
 
   /**
@@ -2238,6 +2238,7 @@ function mergeMaTrailCandles(latest) {
 
     function loadInitialData(candles) {
       currentCandles = candles.slice();
+      candleSeries.applyOptions({ priceFormat: getPriceFormat((Store.getPane(paneId) || {}).symbol) });
       restoreIndicatorPrefs(); // trước khi render để chỉ tính chỉ báo ĐÚNG 1 LẦN
       syncEmaSeries(); // đổi khung giờ: ẩn / hiện EMA theo tab Visibility
       reconcileRsiTf(); // đổi khung giờ: tự gỡ / dựng lại RSI NĐQ theo tab Visibility
