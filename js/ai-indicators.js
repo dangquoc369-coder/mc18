@@ -1595,6 +1595,31 @@ function evaluateRow(A, row, dir, mode, price, px, opt = {}) {
     return { prev_day: hl(d1[d1.length - 2]), prev_week: hl(w[w.length - 2]) };
   }
 
+    // ===================== TREND THAM KHẢO (đọc từ trend-reference.js) =====================
+  async function getTrendReference(symbol) {
+    if (typeof TrendReferenceModule === 'undefined') return null;
+    try {
+      const ref = TrendReferenceModule.create('ai');
+      const queue = Object.entries(TrendReferenceModule.ROLE_INTERVAL);
+      const worker = async () => {
+        while (queue.length) {
+          const [role, interval] = queue.shift();
+          try {
+            ref.setCandles(role, await fetchKlines(symbol, interval, 80)); // 80 nến, giống app.js
+          } catch (e) {
+            console.warn('[AI] trend tham khảo: lỗi tải nến', symbol, interval, e);
+          }
+        }
+      };
+      await Promise.all([worker(), worker()]);
+      const { swing, scalp } = ref.compute();
+      return { swing_h1: swing.h1, swing_h4: swing.h4, swing_d1: swing.d1, scalp };
+    } catch (e) {
+      console.warn('[AI] trend tham khảo lỗi', e);
+      return null;
+    }
+  }
+
   // ===================== HÀM CHÍNH =====================
   async function buildSnapshot(symbol, kindArg) {
     const mode = MODES[kindArg] || UNIFIED_MODE;
@@ -1657,6 +1682,7 @@ function evaluateRow(A, row, dir, mode, price, px, opt = {}) {
       data_freshness: { fastest_timeframe: fastest, forming_candle_age_minutes: age },
       missing_timeframes: missing,
       reference_levels: refLv,
+      trend_reference: await getTrendReference(symbol),
       system,
       timeframes,
     };

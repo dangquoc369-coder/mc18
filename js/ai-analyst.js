@@ -113,6 +113,7 @@ TÁCH BẠCH HAI LOẠI CẤU TRÚC (bắt buộc, không được nhập nhằn
 `;
 
   const DATA_MEANING = `Ý NGHĨA DỮ LIỆU (tất cả tính trên nến ĐÃ ĐÓNG, giờ UTC; "forming" chỉ để biết giá hiện tại)
+- trend_reference: trend tham khảo của app, tính độc lập với hệ thống (up | down | sideway; thiếu trường = chưa xác định). swing_h1: vùng 2 nến H6, xét bằng M15. swing_h4: vùng 2 nến D1, xét bằng H1. swing_d1: vùng 2 nến D3, xét bằng H3. scalp: vùng 2 nến H2, xét bằng M5 (không có sideway). CHỈ dùng để đối chiếu: không đổi thứ tự ưu tiên, không tự tạo hay bỏ lệnh. Nếu cùng chiều với cấu trúc hệ thống thì tin cậy hơn; nếu ngược hoặc sideway thì nói rõ lệch ở khung nào và cân nhắc hạ độ tin cậy.
 - system: bộ lọc máy móc do code tính từ W1 xuống M5, CHỈ nhận các mẫu chuẩn trong bảng khung. Nó không bao hết các kịch bản hợp lệ của hệ thống. bias (W1), daily_bias (D1), alignment, setups (đủ điều kiện, có giá vào/SL), watchlist (chưa đủ, kèm checklist và wait_for). status "ready"/"waiting"; grade A = đạt hết, B = đạt điều kiện bắt buộc, C = ngược xu hướng; selective = đạt bộ lọc ít lệnh (follow D trở lên, điều chỉnh H4 trở lên, vào H1-H2).
 - timeframes[tf].state: song_tang | song_giam | dieu_chinh_trong_xu_huong_tang/giam | giu_cau_truc_tang/giam_momentum_yeu | sideway_trong_khung | vao_song_tang/giam_som_chua_co_cau_truc | chua_co_cau_truc.
 - structure: cấu trúc theo hệ thống follow trend (3 nến mỗi bên + đóng cửa xuyên EMA21 (râu không tính) + >= 1.5 ATR): trend, key_level, last_event, recent_pivots.
@@ -851,6 +852,7 @@ CÁCH TRAO ĐỔI
       y.watchlist.filter((w) => w.phase >= 3).map((w) => [w.id, w.phase]).sort(),
       y.early_warning && y.early_warning.level,
       y.sideway && y.sideway.degree,
+      snap.trend_reference,
       (collab[id] || []).map((n) => n.at),
     ]);
   }
