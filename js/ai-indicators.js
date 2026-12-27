@@ -890,7 +890,31 @@ function evaluateRow(A, row, dir, mode, price, px, opt = {}) {
     const passRatio = checks.filter((x) => x.ok).length / checks.length;
     const score = Math.round(Math.max(0, Math.min(100, passRatio * 70 + Math.min(confluence.length, 5) * 6 - (counter ? 10 : 0))));
 
+    // ---- VÀO SỚM (nếu có trực giác): đã hồi đủ + khung vào đã phản công và giữ được đất + RSI qua EMA9.
+    // Không cần cấu trúc hệ thống. SL sau mốc giữ đất. Lưu sổ riêng để tính R, không phải setup chuẩn.
+    let early = null;
+    if (!ready && phase >= 3 && decision && decision.ok && e.mom.rsi > e.mom.ema9) {
+      const c = controlRead(e.c, e.atr, 1, px); // e.c đã lật sẵn khi là SELL
+      const since = decision.v.c[decision.v.mom.correction.start].time; // cú giữ đất phải thuộc nhịp hồi này
+      if (c && c.phan_cong === 'da_giu_dat' && e.c[e.i - c.bars_since_extreme].time >= since) {
+        const sl = c.moc_giu_dat - CFG.slBufferAtr * e.atr;
+        if (P > sl && P - sl <= CFG.maxSlAtr * e.atr) {
+          early = {
+            id: `som-${side}-${row.id}-${entry.tf}`,
+            side, type: 'market', verdict: 'take', grade: 'S',
+            trend_tf: trend.tf, decision_tf: decision.tf, entry_tf: entry.tf,
+            counter_trend: counter,
+            entry: px(P * dir), sl: px(sl * dir), hold_level: px(c.moc_giu_dat * dir),
+            sl_tight: P - sl < CFG.minSlAtr * e.atr,
+            risk: riskInfo(P, sl, e.atr, px),
+            targets: calcTargets(P, P - sl, e, decision, trend, dir, px).filter((t) => t.r > 0), // bỏ mốc trùng giá vào
+          };
+        }
+      }
+    }
+
     return {
+      early,
       id: `${side}-${row.id}-${entry.tf}`,
       side,
       row: row.id,
@@ -954,13 +978,15 @@ function evaluateRow(A, row, dir, mode, price, px, opt = {}) {
   };
 
   // Mỗi khung entry được chấm RIÊNG, thử với từng khung quyết định: khung nào đạt trước thì ra setup trước.
-  function evaluateRowAll(A, row, dir, mode, price, px) {
+  function evaluateRowAll(A, row, dir, mode, price, px, earlyMap) {
     const decTfs = [undefined].concat(row.decision, midFrames(row));
     const perEntry = row.entry
       .map((etf) => {
         let best = null;
         decTfs.forEach((dtf) => {
           const s = evaluateRow(A, row, dir, mode, price, px, { entryTf: etf, decisionTf: dtf });
+          if (s && s.early) earlyMap.set(`${s.side}-${s.entry_tf}`, s.early);
+          if (s) delete s.early;
           if (s && betterThan(s, best)) best = s;
         });
         return best;
@@ -1134,10 +1160,11 @@ function evaluateRow(A, row, dir, mode, price, px, opt = {}) {
     const mode = MODES[kind] || UNIFIED_MODE;
     const all = [];
     const skipped = { buy: [], sell: [] };
+    const earlyMap = new Map();
     mode.rows.forEach((id) => {
       const row = MAP.find((r) => r.id === id);
       [1, -1].forEach((dir) => {
-        const res = evaluateRowAll(A, row, dir, mode, price, px);
+        const res = evaluateRowAll(A, row, dir, mode, price, px, earlyMap);
         if (!res.length) skipped[dir === 1 ? 'buy' : 'sell'].push(id);
         res.forEach((s) => all.push(s));
       });
@@ -1172,6 +1199,8 @@ function evaluateRow(A, row, dir, mode, price, px, opt = {}) {
       out_of_phase: opposite.length ? `${mode.anchor} ${a === 1 ? 'tăng' : 'giảm'} nhưng ${opposite.join(', ')} ngược pha` : null,
       setups: ready,
       watchlist: watch,
+      // khung vào lớn xếp trước; sổ lệnh chỉ giữ 1 lệnh mỗi chiều
+      early_entries: [...earlyMap.values()].sort((a, b) => rank(b.entry_tf) - rank(a.entry_tf)),
       rows_without_setup: skipped,
       sideway: marketSideway(A, px, !!(ups.length && dns.length)),
     };
@@ -1521,6 +1550,147 @@ function evaluateRow(A, row, dir, mode, price, px, opt = {}) {
     return out;
   }
 
+  // ===================== ĐỌC DIỄN BIẾN: ĐỢT ÉP -> HẤP THỤ / CẠN KIỆT -> PHẢN CÔNG -> GIỮ ĐẤT =====================
+  // Chỉ đọc từ NẾN (không có sổ lệnh), nên là dấu hiệu gián tiếp. KHÔNG tham gia checklist/setup/SL/TP.
+  // Các ngưỡng dưới đây là giá trị khởi điểm, chưa được kiểm định bằng thống kê.
+  const CTRL = { bars: 60, piv: 2, sameAtr: 0.25, gainDrop: 0.6, effortHeld: 0.6, effortDrop: 0.6, staleBars: 30, bounceAtr: 1, zoneDistAtr: 1 };
+
+  // dir = 1: đang xét kèo BUY (bên ép là bán). dir = -1: lật giá, cùng một logic cho kèo SELL.
+  function controlRead(closed, atrV, dir, px) {
+    if (!closed || closed.length < CTRL.bars || !(atrV > 0)) return null;
+    const c = (dir === 1 ? closed : mirror(closed)).slice(-CTRL.bars);
+    const n = c.length;
+    const out = { ben_ep: dir === 1 ? 'ban' : 'mua', suc_ep: 'chua_ro', phan_cong: 'chua_phan_cong' };
+    const price = (v) => px(v * dir);
+    const isLow = (i) => {
+      if (i < CTRL.piv || i + CTRL.piv >= n) return false;
+      for (let j = 1; j <= CTRL.piv; j++) if (c[i - j].low <= c[i].low || c[i + j].low < c[i].low) return false;
+      return true;
+    };
+    let e = 0;
+    for (let i = 1; i < n; i++) if (c[i].low <= c[e].low) e = i;
+    const floorLow = c[e].low;
+    // đánh lại đúng đáy cũ (lệch không quá 0.1 ATR) cũng là một đợt ép: lấy lần chạm mới nhất
+    for (let i = n - 1; i > e; i--) if (c[i].low <= floorLow + 0.1 * atrV) { e = i; break; }
+    out.cuc_tri = price(floorLow);
+    out.bars_since_extreme = n - 1 - e;
+
+    // Các đợt ép: mỗi đáy lấy thêm đất (hoặc đánh lại đúng đáy cũ) là một đợt
+    const lows = [];
+    for (let i = 0; i <= e; i++) if (i === e || isLow(i)) lows.push(i);
+    const waves = [];
+    let floor = lows.length ? c[lows[0]].low : null;
+    let prev = lows.length ? lows[0] : null;
+    lows.slice(1).forEach((i) => {
+      if (c[i].low > floor + CTRL.sameAtr * atrV) return; // đáy cao hơn hẳn: không phải đợt ép mới
+      let top = prev;
+      for (let k = prev + 1; k <= i; k++) if (c[k].high > c[top].high) top = k;
+      let effort = 0;
+      for (let k = top; k <= i; k++) effort += Math.max(0, c[k].open - c[k].close);
+      const w = { idx: i, top, gain: Math.max(0, floor - c[i].low) / atrV, effort: effort / atrV };
+      // giữa hai đáy không có nhịp hồi đủ rõ thì vẫn là MỘT đợt ép
+      const last = waves[waves.length - 1];
+      if (last && c[top].high - Math.max(c[i].low, c[prev].low) < CTRL.bounceAtr * atrV) {
+        Object.assign(last, { idx: i, gain: last.gain + w.gain, effort: last.effort + w.effort });
+      } else waves.push(w);
+      floor = Math.min(floor, c[i].low);
+      prev = i;
+    });
+    if (waves.length) out.cac_dot = waves.slice(-3).map((w) => ({ dat_them_atr: f1(w.gain), luc_ep_atr: f1(w.effort), bars_ago: n - 1 - w.idx }));
+    if (waves.length >= 2 && out.bars_since_extreme <= CTRL.staleBars) {
+      const a = waves[waves.length - 2];
+      const b = waves[waves.length - 1];
+      if (a.effort > 0) {
+        if (b.effort <= CTRL.effortDrop * a.effort && b.gain <= a.gain) out.suc_ep = 'can_kiet';
+        else if (b.gain <= CTRL.gainDrop * a.gain && b.effort >= CTRL.effortHeld * a.effort) out.suc_ep = 'hap_thu';
+        else if (b.gain > CTRL.gainDrop * a.gain) out.suc_ep = 'con_lay_them_dat';
+      }
+    }
+
+    // Phản công: giá ĐÓNG CỬA vượt đỉnh hồi ngay trước đợt ép cuối
+    const last = waves[waves.length - 1];
+    let refIdx = last ? last.top : null;
+    if (refIdx === null) {
+      for (let k = Math.max(0, e - 15); k < e; k++) if (refIdx === null || c[k].high > c[refIdx].high) refIdx = k;
+    }
+    if (refIdx === null) return out;
+    const ref = c[refIdx].high;
+    out.moc_phan_cong = price(ref);
+    let k = -1;
+    for (let i = e + 1; i < n; i++) if (c[i].close > ref) { k = i; break; }
+    if (k < 0) return out;
+
+    // Giữ đất: sau phản công, bên ép quay lại (một đáy hồi) và không lấy lại được
+    out.phan_cong = 'da_phan_cong_chua_bi_thu';
+    let t = -1;
+    for (let i = k + 1; i < n; i++) if (isLow(i)) t = i;
+    if (t < 0) {
+      if (c[n - 1].close < ref) out.phan_cong = 'dang_bi_thu';
+      return out;
+    }
+    out.moc_giu_dat = price(c[t].low);
+    let broken = false;
+    let held = false;
+    for (let i = t + 1; i < n; i++) {
+      if (c[i].close < c[t].low) broken = true;
+      if (c[i].close > c[t].high) held = true;
+    }
+    out.phan_cong = broken ? 'giu_dat_bi_pha' : held ? 'da_giu_dat' : 'dang_bi_thu';
+    return out;
+  }
+
+  // Bối cảnh cho 5 câu checklist: theo kèo đáng chú ý nhất (setup điểm cao nhất, không có thì dòng theo dõi tiến xa nhất)
+  function buildContext(system, closedByTf, price, px) {
+    const f = system.setups[0] || system.watchlist[0] || null;
+    const main = system.bias !== 'neutral' ? system.bias : system.daily_bias;
+    const side = f ? f.side : main === 'bullish' ? 'buy' : main === 'bearish' ? 'sell' : null;
+    if (!side) return null;
+    const dir = side === 'buy' ? 1 : -1;
+    const tfs = [...new Set([f && f.decision_tf, f && f.entry_tf, 'H1', 'M30'].filter(Boolean))];
+    const control = {};
+    tfs.forEach((tf) => {
+      const c = closedByTf[tf];
+      if (!c) return;
+      const r = controlRead(c, atrCalc(c, CFG.atr)[c.length - 1], dir, px);
+      if (r) control[tf] = r;
+    });
+
+    const plan = f ? f.order || f.preview : null;
+    const entry = plan ? plan.entry : price;
+    const sl = plan ? plan.sl : null;
+    const kz = system.key_zones;
+    let room = null;
+    let near = null;
+    if (kz) {
+      const solid = (z) => z.grade !== 'yeu';
+      const ahead = (dir === 1 ? kz.resistance : kz.support).filter((z) => solid(z) && dir * (z.mid - entry) > 0)
+        .sort((a, b) => dir * (a.mid - b.mid))[0];
+      if (ahead) {
+        room = { id: ahead.id, price: ahead.mid, grade: ahead.grade };
+        if (sl !== null && Math.abs(entry - sl) > 0) room.r = Number((Math.abs(ahead.mid - entry) / Math.abs(entry - sl)).toFixed(2));
+      }
+      const behind = [...kz.inside, ...(dir === 1 ? kz.support : kz.resistance)].filter((z) => solid(z) && z.dist_atr <= CTRL.zoneDistAtr)
+        .sort((a, b) => a.dist_atr - b.dist_atr)[0];
+      if (behind) near = { id: behind.id, price: behind.mid, grade: behind.grade, dist_atr: behind.dist_atr };
+    }
+    const ctx = {
+      side,
+      setup_id: f ? f.id : null,
+      status: f ? f.status : 'khong_co_keo',
+      trend_tf: f ? f.trend_tf : null,
+      decision_tf: f ? f.decision_tf : null,
+      entry_tf: f ? f.entry_tf : null,
+      counter_trend: f ? f.counter_trend : false,
+      next_step: f ? f.next_step : null,
+      entry,
+      sl,
+      zone_behind: near,
+      room_ahead: room,
+      control,
+    };
+    return strip(ctx);
+  }
+
   // ===================== TẢI NẾN =====================
   // Độ lệch (giây) của mốc đổi ngày: OANDA/vàng đóng ngày ~21:00 UTC -> +10800; Binance đổi ngày 00:00 UTC -> 0
   const OFFSET = { oanda: 10800, binance: 0 };
@@ -1672,6 +1842,8 @@ function evaluateRow(A, row, dir, mode, price, px, opt = {}) {
         ? AiKeyZones.build({ symbol, price, px, timeframes, closed: closedByTf, ref: refLv })
         : null;
     } catch (e) { console.warn('[AI] key_zones lỗi', e); system.key_zones = null; }
+    try { system.context = buildContext(system, closedByTf, price, px); }
+    catch (e) { console.warn('[AI] context lỗi', e); system.context = null; }
 
     return {
       symbol,
@@ -1723,6 +1895,6 @@ function evaluateRow(A, row, dir, mode, price, px, opt = {}) {
     TF_SETS,
     CFG,
     MAP,
-    _test: { ema, wma, rsiCalc, atrCalc, analyze, analyzeStructure, analyzeBoth, momentum, currentSwing, evaluateSystem, fibonacci, readOrdinaryStructure, aggregate, bucketKey, mirror, priceAtRsi, makePx, rsiWaves, pullbackChain, structHistory },
+    _test: { ema, wma, rsiCalc, atrCalc, analyze, analyzeStructure, analyzeBoth, momentum, currentSwing, evaluateSystem, fibonacci, readOrdinaryStructure, aggregate, bucketKey, mirror, priceAtRsi, makePx, rsiWaves, pullbackChain, structHistory, controlRead, buildContext },
   };
 })();

@@ -23,6 +23,11 @@ const AiPositions = (function () {
   const riskOf = (p) => Math.abs(p.entry - p.sl0);
   const rAt = (p, price) => Number(((dirOf(p) * (price - p.entry)) / riskOf(p)).toFixed(2));
 
+  // Thời gian trong câu cược: đếm số nến M5 đã chạy sau khi khớp (không tính giờ nghỉ). Chỉ cảnh báo, KHÔNG đóng lệnh.
+  const STALL = { bars: 12, mfe: 0.5 }; // giá trị khởi điểm, tự kiểm lại bằng kết quả thật
+  const heldBars = (p) => Math.floor(((p.m5 || 0) * BAR) / (TF_SEC[p.tf] || 3600));
+  const stalled = (p) => !!p.filled && heldBars(p) >= STALL.bars && p.mfe < STALL.mfe;
+
   /** Nhận các setup của một lần phân tích. Trả về lệnh vừa mở. */
   function register(id, orders, atMs) {
     const b = of(id);
@@ -71,6 +76,7 @@ const AiPositions = (function () {
       const best = d === 1 ? bar.high : bar.low;
       p.checkedTo = bar.time;
       p.last = bar.close;
+      if (p.filled && bar.time > (p.counted || 0)) { p.m5 = (p.m5 || 0) + 1; p.counted = bar.time; }
       if (!p.filled) {
         if (bar.low <= p.entry && bar.high >= p.entry) p.filled = true;
         else if (d * (best - p.tp) >= 0 || bar.time - p.openedAt > PENDING_TTL) return { res: 'huy', exit: null, closedAt: bar.time };
@@ -90,6 +96,7 @@ const AiPositions = (function () {
   const busy = {};
   /** Cập nhật mọi lệnh đang mở của 1 mã. Trả về { closed: [...], moved: [...] }. */
   async function update(id) {
+    const symbol = id.split('#')[0]; // 'XAUUSD#som' = sổ Vào sớm của XAUUSD
     const out = { closed: [], moved: [] };
     if (busy[id]) return out;
     busy[id] = true;
@@ -99,11 +106,11 @@ const AiPositions = (function () {
         const now = Math.floor(Date.now() / 1000);
         const need = Math.min(5000, Math.max(100, Math.ceil((now - p.checkedTo) / BAR) + 10));
         let bars;
-        try { bars = await fetchKlines(id, '5m', need); } catch (e) { continue; }
+        try { bars = await fetchKlines(symbol, '5m', need); } catch (e) { continue; }
         let steps = [];
         if (now - p.trailTo >= (TF_SEC[p.trailTf] || 3600)) {
           try {
-            const t = await AiIndicators.trailSteps(id, p.trailTf, p.side, p.trailTo);
+            const t = await AiIndicators.trailSteps(symbol, p.trailTf, p.side, p.trailTo);
             if (!t) continue;
             steps = t.steps;
             p.trailTo = t.last;
@@ -115,7 +122,7 @@ const AiPositions = (function () {
         if (end) {
           b.open.splice(b.open.indexOf(p), 1);
           const done = { ...p, ...end, r: end.exit === null ? 0 : rAt(p, end.exit) };
-          b.closed = [...b.closed, done].slice(-60);
+          b.closed = [...b.closed, done].slice(-300);
           out.closed.push(done);
         } else if (p.sl !== before) out.moved.push(p);
       }
@@ -147,26 +154,32 @@ const AiPositions = (function () {
 
   function stats(id) {
     const done = of(id).closed.filter((p) => p.res !== 'huy');
+    const avg = (a) => (a.length ? Number((a.reduce((s, p) => s + p.r, 0) / a.length).toFixed(2)) : 0);
+    const wins = done.filter((p) => p.r > 0);
+    const losses = done.filter((p) => p.r <= 0);
     return {
       n: done.length,
-      win: done.filter((p) => p.r > 0).length,
-      loss: done.filter((p) => p.r <= 0).length,
+      win: wins.length,
+      loss: losses.length,
       totalR: Number(done.reduce((s, p) => s + p.r, 0).toFixed(2)),
+      expR: avg(done),
+      avgWin: avg(wins),
+      avgLoss: avg(losses),
     };
   }
 
   /** Dữ liệu gọn gửi AI. */
   function promptText(id) {
-    const open = of(id).open.map((p) => ({ side: p.side, entry_tf: p.tf, entry: p.entry, sl_goc: p.sl0, sl_hien_tai: p.sl, tp: p.tp, da_khop: p.filled, R_hien_tai: p.filled ? rAt(p, p.last) : null, R_cao_nhat: p.mfe }));
+    const open = of(id).open.map((p) => ({ side: p.side, entry_tf: p.tf, entry: p.entry, sl_goc: p.sl0, sl_hien_tai: p.sl, tp: p.tp, da_khop: p.filled, R_hien_tai: p.filled ? rAt(p, p.last) : null, R_cao_nhat: p.mfe, so_nen_da_giu: heldBars(p), dung_im: stalled(p) }));
     const s = stats(id);
     let text = '';
     if (open.length) {
-      text += `\n\nLỆNH ĐANG CHẠY (code khoá và quản lý, chỉ đóng khi chạm TP hoặc SL trailing): ${JSON.stringify(open)}\nKHÔNG đề xuất vào lại hay đổi entry/SL của chiều đã có lệnh. Setup cùng chiều chỉ là xác nhận xu hướng. Trong day_plan hãy nói về việc giữ và quản lý lệnh này.`;
+      text += `\n\nLỆNH ĐANG CHẠY (code khoá và quản lý, chỉ đóng khi chạm TP hoặc SL trailing): ${JSON.stringify(open)}\nKHÔNG đề xuất vào lại hay đổi entry/SL của chiều đã có lệnh. Setup cùng chiều chỉ là xác nhận xu hướng. Trong day_plan hãy nói về việc giữ và quản lý lệnh này. dung_im = true nghĩa là đã lâu mà giá chưa lấy thêm đất: nói rõ, nhưng không tự đóng hay sửa lệnh.`;
     }
     if (s.n) text += `\n\nKết quả lệnh đã đóng (mẫu dưới 10 lệnh thì chưa kết luận gì): ${JSON.stringify(s)}`;
     return text;
   }
 
   const get = (id) => of(id);
-  return { register, advance, update, seed, remove, get, stats, promptText, rAt };
+  return { register, advance, update, seed, remove, get, stats, promptText, rAt, heldBars, stalled };
 })();

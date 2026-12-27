@@ -85,6 +85,19 @@ TIẾN TRÌNH TỪNG BƯỚC (các điều kiện KHÔNG xảy ra cùng một l�
  - Với mỗi dòng trong watchlist: nói đang ở bước mấy và việc kế tiếp cần thấy (next_step). Không đòi khung lớn, khung quyết định và khung entry đồng thời đạt hết ngay lúc này.
  - Quản lý lệnh sau khi vào theo cấu trúc khung entry.
 
+ĐỌC CUỘC GIÀNH ĐẤT (làm sâu thêm mục 2 "Hành động giá", KHÔNG đổi thứ tự ưu tiên, không tự tạo hay bỏ lệnh):
+- Hỏi "bên nào đang phải lùi" trước khi gọi tên tín hiệu. Lực mạnh chưa phải thắng; phải xem lực đó có lấy thêm được đất và giữ được không.
+- Đọc theo chuỗi nhiều đợt, không kết luận từ một nến, một cú bật hay một chỉ báo: hấp thụ / cạn kiệt -> phản công -> bên kia quay lại test -> giữ đất -> tiếp diễn.
+- Hấp thụ = bên ép vẫn đánh mạnh mà đất lấy thêm ngày càng ít. Cạn kiệt = chính lực ép yếu đi. Không gộp hai thứ. Giá đứng lại chưa đủ để gọi tên cái nào.
+- Chuỗi không bắt buộc đủ mọi bước hay đúng thứ tự. Thiếu bước nào thì hạ độ tin cậy và nói bước đó, không tự coi là đã có.
+- Tách rõ ĐÃ XẢY RA (nến đã đóng) và ĐANG CƯỢC (sự tiếp diễn). Gọi đúng tên trạng thái chưa phải là lợi thế.
+- Cơ chế giúp tiếp diễn (bên kẹt lệnh bị ép thoát, cụm stop ở đỉnh/đáy bằng nhau, người mới nhập cuộc) chỉ là GIẢ THUYẾT: dữ liệu không có sổ lệnh, delta hay thanh lý, cấm khẳng định đã thấy chúng.
+- Vị trí và khoảng chạy: chuyển quyền ở vùng cấu trúc đáng giá hơn ở giữa đường; phía trước gặp cản quá gần thì chuỗi đẹp vẫn chưa ngon.
+- Vào sớm = giá đẹp nhưng ít bằng chứng; đợi lâu = chắc hơn nhưng đường còn lại ngắn. Nói rõ đang đổi cái gì lấy cái gì.
+- Thời gian cũng là bằng chứng: sau khi vào mà giá ì, không lấy thêm đất thì câu cược đang yếu đi.
+- Hai tầng cảnh báo: thủng mốc giữ đất = bằng chứng gần nhất hỏng (dấu hiệu thoát sớm); thủng vùng hấp thụ ban đầu = câu chuyện chuyển quyền bị phá sâu. SL của lệnh vẫn theo quy tắc cấu trúc hệ thống, không dời ra xa để cứu lệnh.
+- Từ ngữ khi viết: giữ đất, phản công, hấp thụ, cạn kiệt, lấy thêm đất, kèo chết khi..., cùng từ của hệ thống (sóng, hồi, mở rộng, thu hẹp). Ngắn, thẳng, không dùng tiếng lóng tiếng Anh khi đã có từ Việt.
+
 CÁCH ĐỌC NHƯ TRADER CHUYÊN NGHIỆP (bổ sung, KHÔNG đảo thứ tự ưu tiên ở trên):
 - Code cho BẰNG CHỨNG (checklist, confluence, score), AI cho PHÁN ĐOÁN. Setup đạt gần hết checklist nhưng nến bị từ chối ở cản lớn vẫn là "wait". Setup thiếu một điều kiện phụ nhưng nhiều yếu tố hội tụ có thể là "take_small".
 - Luôn cân bằng: bằng chứng ủng hộ -> bằng chứng phản đối -> kết luận kèm xác suất định tính (cao/vừa/thấp). Không tuyệt đối hoá, không hô hào.
@@ -134,6 +147,8 @@ TÁCH BẠCH HAI LOẠI CẤU TRÚC (bắt buộc, không được nhập nhằn
 - system.setups[].score (0-100: tỉ lệ checklist đạt + hội tụ - phạt ngược xu hướng), confluence (các yếu tố cùng chỉ một vùng), failed_required (số điều kiện bắt buộc còn thiếu). watchlist[].failed_required <= 1 là "gần đạt", trigger_level = mức cần đóng cửa vượt để khung entry hình thành cấu trúc.
 - system.watchlist[] và setups[]: phase (0-5) và phase_label (mat_dieu_kien | cho_hoi | dang_hoi | da_ve_vung | theo_doi_sat | san_sang), next_step = việc kế tiếp cần thấy, trend_wave ('song' = RSI khung lớn còn đúng chiều, 'hoi_nguoc' = RSI khung lớn đã quay ngược khi đang hồi, bình thường nếu chưa phá trọng yếu), entry_ordinary_structure = khung entry đã có cấu trúc thường theo chiều lệnh. status: ready | armed (bước 4, theo dõi sát) | waiting. pullback_basis: 'zone' = giá về trọng yếu/hỗ trợ, 'rsi_expansion' = RSI hồi mở rộng mạnh (không cần chạm trọng yếu). decision_tf có thể là khung trung gian (decision_is_mid_frame = true), là khung lớn nhất có nhịp hồi đủ.
 - timeframes[tf].correction.finished = true: nhịp điều chỉnh đã kết thúc (RSI quay lại trên/dưới WMA45 từ lâu) nhưng vẫn được ghi nhớ.
+- system.context: dữ liệu cho checklist5 của MỘT kèo đáng chú ý nhất (side, setup_id, status, entry, sl). zone_behind = mốc kèo đang tựa vào, trong 1 ATR D1 (kèo buy: hỗ trợ; sell: kháng cự; không có = đang ở giữa đường); room_ahead = cản đáng kể gần nhất phía trước, r = khoảng chạy tính theo R (không có r = chưa có SL; không có room_ahead = không thấy cản trong danh sách mốc, không có nghĩa là trống vô hạn).
+- system.context.control[tf] (code đọc từ nến, là dấu hiệu gián tiếp): ben_ep = bên đang ép ngược kèo (ban | mua); cac_dot = các đợt ép gần nhất (dat_them_atr = đất lấy thêm, luc_ep_atr = tổng thân nến của bên ép); suc_ep: hap_thu | can_kiet | con_lay_them_dat | chua_ro; phan_cong: chua_phan_cong | da_phan_cong_chua_bi_thu | dang_bi_thu | da_giu_dat | giu_dat_bi_pha; moc_phan_cong, moc_giu_dat, cuc_tri = mốc giá.
 - system.early_warning: main_trend (chiều xu hướng chính), level 0-4 và label (khong | nhip_hoi_nho | nhip_hoi_trung | nhip_hoi_lon | dao_chieu_som), frames[] (các khung có dấu hiệu theo CHIỀU HỒI: structure = cấu trúc hệ thống, wave = cấu trúc + RSI đúng chiều, early = RSI vừa cắt WMA45, rsi_expanding = 3 đường RSI mở rộng, ordinary = cấu trúc thông thường đã theo chiều hồi), broken_main (khung lớn đã phá cấu trúc xu hướng chính), reasons, zone (tf khung lớn nhất còn xu hướng chính, current_retrace_pct, levels Fibo 0.382/0.5/0.618, reversal_level = mức thủng thì xu hướng chính bị phá).
 - timeframes[tf].sweeps_last3: nến quét thanh khoản gần đây (sweep_low_reclaim = quét đáy rồi đóng lại trên đáy; sweep_high_reject = quét đỉnh rồi đóng lại dưới đỉnh).
 - structure.last_event: sự kiện cấu trúc hệ thống gần nhất của CẢ HAI chiều (confirm_up/down = xác nhận cấu trúc; broken_up/down = cấu trúc tăng/giảm bị phá).
@@ -165,6 +180,13 @@ NGUYÊN TẮC VIẾT ĐỂ TRADER ĐỌC LÀ HIỂU NGAY
 9. Nếu có "Ghi chú thống nhất từ trao đổi với Trader", hãy đối chiếu với nến mới nhất: lồng ghép mượt mà những góc nhìn/vùng giá còn hiệu lực thành bản kế hoạch chung AI + Trader; chủ động loại bỏ nếu giá đã phá vỡ/vô hiệu hoá. Hoà vào văn bản thành một nhận định duy nhất, không nhắc "ghi chú", "trader", "trao đổi"
 Mọi câu nói về điều kiện còn thiếu phải là câu đầy đủ, dễ hiểu: đang thấy gì và cần thấy gì tiếp theo; không viết tắt kiểu "chưa đạt: ...".
 10. Với watchlist có failed_required <= 1: nêu trong waiting_for điều còn thiếu và trigger_level (nếu có). Đừng nâng thành lệnh.
+CHECKLIST 5 CÂU (trường checklist5): trả lời cho kèo trong system.context (nếu có LỆNH ĐANG CHẠY thì câu dang_cuoc và chet_o_dau nói về lệnh đó). Mỗi câu TỐI ĐA 1 câu, khoảng 25 từ, mở đầu bằng kết luận, kèm khung/mức giá.
+ - dong_lon: dòng lớn chảy hướng nào, kèo này thuận hay ngược.
+ - o_dau: cú chuyển xảy ra ở mốc nào, có ý nghĩa không, phía trước còn mấy R tới cản.
+ - chuyen_quyen: bên ép còn lấy được đất không; bên mình đã phản công / giữ đất chưa (nêu khung).
+ - dang_cuoc: cược vào sự tiếp diễn nào và cần thấy gì tiếp.
+ - chet_o_dau: mốc cảnh báo gần, mốc SL của hệ thống, chờ bao lâu (số nến khung entry) mà ì thì xem lại. Không nêu khối lượng.
+ Không có kèo thì nói thẳng là chưa có gì để cược. summary, day_plan, layers KHÔNG lặp lại checklist5.
 11. So với lần trước: nói kịch bản/mức giá nào đã kích hoạt, còn hiệu lực hay đã vô hiệu (ghi trong changes_vs_previous).
 12. Với từng setup: nhận xét thêm chất lượng R:R dựa trên order.risk và targets[].r có sẵn, không sửa số.
 13. Sideway: đọc system.sideway và timeframes[tf].sideway; nếu degree >= 2 thì thiên về đứng ngoài hoặc chỉ trade biên với khối lượng nhỏ; nêu biên primary_range và điều kiện phá biên.
@@ -175,8 +197,9 @@ Mọi câu nói về điều kiện còn thiếu phải là câu đầy đủ, d
  "confidence": số nguyên 0-100,
   "warning_note": "1-2 câu: dấu hiệu sớm từ khung nhỏ đang cảnh báo gì (nhịp hồi nhỏ/lớn hay đảo chiều), khung nào bắt đầu, mức giá cần theo dõi; rỗng nếu level = 0",
   "sideway_note": "1-2 câu: thị trường có đang sideway không (khung nào, biên nào, co hẹp hay không); rỗng nếu degree = 0 và không khung nào nghi ngờ",
-  "summary": "2-3 câu ngắn gọn, dễ hiểu: xu hướng lớn (W1/D1), cấu trúc thông thường BOS/CHoCH nổi bật, thị trường đang ở nhịp nào",
- "day_plan": "3-4 câu hành động cụ thể: ưu tiên canh chiều nào, vùng giá & khung nào, tín hiệu kích hoạt vào lệnh là gì, khi nào đứng ngoài",
+  "checklist5": {"dong_lon": "...", "o_dau": "...", "chuyen_quyen": "...", "dang_cuoc": "...", "chet_o_dau": "..."},
+  "summary": "tối đa 2 câu, dễ hiểu: xu hướng lớn (W1/D1), cấu trúc thông thường BOS/CHoCH nổi bật, thị trường đang ở nhịp nào",
+ "day_plan": "2-3 câu hành động cụ thể: ưu tiên canh chiều nào, vùng giá & khung nào, tín hiệu kích hoạt vào lệnh là gì, khi nào đứng ngoài",
  "layers": {
    "macro": "2-3 câu nhóm MN, W3, W2, W1, D3, D1: cấu trúc chính, BOS/CHoCH hoặc HH/HL/LH/LL đáng chú ý, vùng base/trọng yếu/fib cần giữ",
    "swing": "2-3 câu nhóm H12, H8, H6, H4, H2: khung nào đang điều chỉnh/mở rộng/thu hẹp RSI, cấu trúc thường & động lượng ra sao",
@@ -212,6 +235,8 @@ CÁCH TRAO ĐỔI
 9. Nói tự nhiên bằng tiếng Việt, văn bản thường (không markdown, được xuống dòng), không nhắc tên trường JSON hay mã setup. Khoảng 150-400 từ tuỳ độ phức tạp.
 10. SL của kịch bản luôn theo cấu trúc hệ thống của khung entry (key_level hoặc đáy/đỉnh pivot gần nhất của khung đó, trừ đệm 0.2 ATR); trailing cũng theo cấu trúc khung entry. Luôn điền "entry_tf". Nếu không chắc giá SL, để sl = null, code sẽ tự tính theo cấu trúc. Code tự tính risk và R của từng TP, bạn chỉ nêu giá TP và nhận xét R:R.
 
+11. Khi trader hỏi bối cảnh, "checklist" hay "có nên vào không": trả lời đúng 5 dòng (Dòng lớn / Ở đâu / Chuyển quyền chưa / Đang cược gì / Kèo chết ở đâu), mỗi dòng 1 câu, rồi 1 câu kết luận. system.context chỉ tính cho một chiều; trader hỏi chiều ngược lại thì đọc từ nến và nói đó là đọc tay.
+
 ĐỒNG BỘ SANG "HÀNG NGÀY" (AI + TRADER)
 - Khi (và CHỈ KHI) cuộc trao đổi đem lại ý tưởng/tinh chỉnh PHÙ HỢP với hệ thống và được dữ liệu ủng hộ (ví dụ: bổ sung vùng base/trọng yếu/fib hợp lệ trên W2/W1/D1, thống nhất kịch bản nhiều bước rõ ràng, tinh chỉnh điều kiện kích hoạt/vô hiệu hoá, bổ sung kịch bản bắt hồi có kiểm soát rủi ro, hoặc hiệu chỉnh nhận định chưa sát trong current_daily_plan), hãy điền object "daily_update" với "should_update": true để tự động cập nhật ngay vào nhận định Hàng ngày.
 - KHÔNG cập nhật (đặt "daily_update": null) nếu: trader chỉ hỏi giải thích/kiến thức, ý tưởng của trader sai cấu trúc/trái dữ liệu và bị bác bỏ, hoặc không có nội dung mới cần sửa so với current_daily_plan.
@@ -229,6 +254,7 @@ CÁCH TRAO ĐỔI
    "reason": "1 câu ngắn tóm tắt điểm đã sửa/bổ sung vào Hàng ngày",
    "collab_note": "1 câu súc tích ghi nhớ góc nhìn thống nhất AI + Trader",
    "confidence": số nguyên 0-100 hoặc null,
+   "checklist5": {"chỉ điền câu nào thay đổi, khoá như bản Hàng ngày": "1 câu"} hoặc null,
    "summary": "tóm tắt cập nhật hoàn chỉnh hoặc null nếu giữ nguyên",
    "day_plan": "kế hoạch hành động hoàn chỉnh (kết hợp AI + Trader) hoặc null nếu giữ nguyên",
    "layers": {"macro": "... hoặc null", "swing": "... hoặc null", "entry": "... hoặc null"} hoặc null,
@@ -664,6 +690,7 @@ CÁCH TRAO ĐỔI
     'started_bars_ago', 'peak_spread', 'peak_bars_ago', 'narrowed_bars_ago', 'recross_bars_ago', 'rsi_extreme_real',
     'confirmed_bars_ago', 'key_bars_ago', 'pivots_since_origin', 'first_retrace_pct', 'streak_bars', 'slope_atr_10',
     'main_structure_after_pullback_bars_ago', 'approx_hours_ago', 'high_bars_ago', 'low_bars_ago', 'bars',
+    'dat_them_atr', 'luc_ep_atr', 'bars_since_extreme',
     'dist_atr', 'confluence_n', 'touches_d1', 'rejects_d1', 'base_score', 'atr_d1',
   ]);
   function knownPrices(snap) {
@@ -765,6 +792,51 @@ CÁCH TRAO ĐỔI
       .filter((s) => s.name || s.condition);
   }
 
+  // ===================== 5 CÂU TRƯỚC KHI BẤM NÚT =====================
+  const CHECK5 = [
+    ['dong_lon', 'Dòng lớn'],
+    ['o_dau', 'Ở đâu'],
+    ['chuyen_quyen', 'Chuyển quyền chưa'],
+    ['dang_cuoc', 'Đang cược gì'],
+    ['chet_o_dau', 'Kèo chết ở đâu'],
+  ];
+  const PRESS_TEXT = { hap_thu: 'có dấu hiệu hấp thụ', can_kiet: 'lực ép đang cạn', con_lay_them_dat: 'bên ép vẫn lấy thêm đất', chua_ro: 'lực ép chưa rõ' };
+  const HOLD_TEXT = { chua_phan_cong: 'chưa phản công', da_phan_cong_chua_bi_thu: 'đã phản công, chưa bị test', dang_bi_thu: 'đang bị test lại', da_giu_dat: 'đã giữ được đất', giu_dat_bi_pha: 'giữ đất thất bại' };
+
+  // Bản do code viết: dùng khi AI không trả lời hoặc bỏ sót câu
+  function checkFromCode(snap) {
+    const y = snap.system;
+    const x = y.context;
+    const t = { bullish: 'tăng', bearish: 'giảm', neutral: 'chưa rõ' };
+    const big = `W1 ${t[y.bias]}, D1 ${t[y.daily_bias || y.bias]}`;
+    if (!x) return { dong_lon: `${big}.`, o_dau: 'Chưa có kèo để xét.', chuyen_quyen: 'Chưa có kèo để xét.', dang_cuoc: 'Chưa có gì để cược, đứng ngoài.', chet_o_dau: 'Chưa vào thì chưa có điểm chết.' };
+    const tf = x.entry_tf && x.control[x.entry_tf] ? x.entry_tf : Object.keys(x.control)[0];
+    const c = x.control[tf];
+    const z = x.zone_behind;
+    const r = x.room_ahead;
+    const word = x.side === 'buy' ? 'BUY' : 'SELL';
+    return {
+      dong_lon: `${big}; kèo ${word} ${x.counter_trend ? 'ngược dòng lớn' : y.bias === 'neutral' ? 'chưa có dòng W1 để tựa' : 'không ngược dòng lớn'}.`,
+      o_dau: `${z ? `Tựa vào mốc ${z.price} (cách ${z.dist_atr} ATR D1)` : 'Đang ở giữa đường, không tựa mốc đáng kể nào'}; ${r ? `cản trước ${r.price}${r.r !== undefined ? ` (còn ${r.r}R)` : ''}` : 'chưa thấy cản đáng kể phía trước'}.`,
+      chuyen_quyen: c ? `${tf}: ${PRESS_TEXT[c.suc_ep]}, ${HOLD_TEXT[c.phan_cong]}.` : 'Chưa đủ nến để đọc.',
+      dang_cuoc: x.status === 'khong_co_keo' ? 'Chưa có kèo, đứng ngoài.' : `Cược ${word} tiếp diễn${x.entry_tf ? ` từ khung ${x.entry_tf}` : ''}. ${x.next_step || 'Điều kiện hệ thống đã đủ.'}`,
+      chet_o_dau: `${c && c.moc_giu_dat !== undefined ? `Cảnh báo sớm khi mất ${c.moc_giu_dat}; ` : ''}${x.sl !== undefined ? `SL ${x.status === 'ready' ? '' : 'dự kiến '}${x.sl}.` : 'chưa xác định được SL.'}`,
+    };
+  }
+
+  function mergeCheck(base, over) {
+    const out = {};
+    CHECK5.forEach(([k]) => { out[k] = str(over && over[k]).trim() || base[k]; });
+    return out;
+  }
+
+  function renderCheck5(r) {
+    if (!r.checklist5) return '';
+    const side = r.check_side ? ` · kèo ${r.check_side.toUpperCase()}` : '';
+    return `<div class="ai-sec">5 câu trước khi bấm nút${esc(side)}${mark(r, 'checklist5')}</div>
+      <div class="ai-layer">${CHECK5.map(([k, label], i) => `<div><b>${i + 1}. ${label}:</b> ${esc(r.checklist5[k])}</div>`).join('')}</div>`;
+  }
+
   function parseResult(text, snap, extraText, prevResult) {
     const obj = parseJsonObj(text);
     if (!obj || typeof obj !== 'object') throw new Error('Không đọc được JSON từ Gemini (có thể bị cắt giữa chừng).');
@@ -797,6 +869,8 @@ CÁCH TRAO ĐỔI
       sideway_note: str(obj.sideway_note),
       stale,
       confidence: Math.max(0, Math.min(100, Math.round(Number(obj.confidence) || 0))),
+      checklist5: mergeCheck(checkFromCode(snap), obj.checklist5),
+      check_side: snap.system.context ? snap.system.context.side : '',
       summary: str(obj.summary),
       day_plan: str(obj.day_plan),
       layers: {
@@ -835,6 +909,7 @@ CÁCH TRAO ĐỔI
 
   function slimSnapshot(snap) {
     const s = prune(JSON.parse(JSON.stringify(snap)));
+    if (s.system) delete s.system.early_entries;
     Object.values(s.timeframes || {}).forEach((f) => {
       const rows = f.recent_candles && f.recent_candles.rows;
       // last_closed trùng dòng cuối recent_candles
@@ -853,6 +928,7 @@ CÁCH TRAO ĐỔI
       y.early_warning && y.early_warning.level,
       y.sideway && y.sideway.degree,
       snap.trend_reference,
+      y.context && Object.entries(y.context.control).map(([tf, c]) => [tf, c.suc_ep, c.phan_cong]),
       (collab[id] || []).map((n) => n.at),
     ]);
   }
@@ -869,7 +945,39 @@ CÁCH TRAO ĐỔI
   const fmtR = (r) => `${r > 0 ? '+' : ''}${r}R`;
   const sideText = (p) => `${p.side.toUpperCase()} ${p.tf}`;
 
+  const EARLY = '#som';
+  function registerEarly(id, snap) {
+    const opened = AiPositions.register(id + EARLY, snap.system.early_entries, Date.now());
+    if (settings.notify && typeof NotificationsModule !== 'undefined') {
+      opened.forEach((p) => NotificationsModule.notify(`AI · ${id}`, `Vào sớm (nếu có trực giác): ${sideText(p)} vào ${p.entry}, SL ${p.sl}`));
+    }
+  }
+
+  function renderEarly(id) {
+    const b = AiPositions.get(id + EARLY);
+    const done = b.closed.filter((p) => p.res !== 'huy');
+    if (!b.open.length && !done.length) return '';
+    const line = (name, s) => `<div class="ai-p ms-muted">${name}: ${s.n ? `${s.n} lệnh đã đóng · ${s.win} lãi / ${s.loss} không lãi · tổng ${esc(fmtR(s.totalR))} · TB ${esc(fmtR(s.expR))}/lệnh` : 'chưa có lệnh đóng'}</div>`;
+    return `<div class="ai-sec">Vào sớm (nếu có trực giác)</div>
+      <div class="ai-p ms-muted">Ít bằng chứng hơn setup chuẩn: chưa có cấu trúc hệ thống. SL sau mốc giữ đất.</div>
+      ${b.open.map((p) => `<div class="ai-order ${p.side}">
+        <div class="ai-order-top"><span class="ai-side ${p.side}">${esc(sideText(p))}</span>
+          <span class="ai-chip"><b>${esc(fmtR(AiPositions.rAt(p, p.last)))}</b></span>
+          <span class="ai-chip">Cao nhất ${esc(fmtR(p.mfe))}</span>
+          <button class="ai-copy" data-act="dropEarly" data-key="${esc(p.key)}">Bỏ theo dõi</button></div>
+        <div class="ai-order-px"><span>Vào <b>${esc(p.entry)}</b></span><span>SL <b class="sl">${esc(p.sl)}</b></span>
+          ${p.tps.map((t, n) => `<span>TP${n + 1} ${esc(t.price)} (${esc(t.r)}R)</span>`).join('')}</div>
+        <div class="ms-muted">Mở ${fmtTime(p.openedAt * 1000)} · SL gốc ${esc(p.sl0)}</div>
+        ${AiPositions.stalled(p) ? '<div class="ai-err">⚠ Giá đang ì, chưa lấy thêm đất.</div>' : ''}
+      </div>`).join('')}
+      ${line('Vào sớm', AiPositions.stats(id + EARLY))}
+      ${line('Setup chuẩn', AiPositions.stats(id))}
+      ${done.length ? `<details><summary>Lệnh vào sớm đã đóng</summary>${done.slice(-10).reverse().map((p) =>
+        `<div class="ai-p">${esc(sideText(p))} vào ${esc(p.entry)} → ${p.res === 'tp' ? 'TP' : 'SL'} ${esc(p.exit)} · <b>${esc(fmtR(p.r))}</b> · ${fmtTime(p.closedAt * 1000)}</div>`).join('')}</details>` : ''}`;
+  }
+
   async function refreshPositions(id) {
+    await AiPositions.update(id + EARLY);
     const ev = await AiPositions.update(id);
     if (settings.notify && typeof NotificationsModule !== 'undefined') {
       ev.closed.filter((p) => p.res !== 'huy').forEach((p) =>
@@ -886,7 +994,7 @@ CÁCH TRAO ĐỔI
     for (const s of SYMBOLS) {
       try {
         await AiPositions.seed(s.id, history[s.id]);
-        if (AiPositions.get(s.id).open.length) {
+        if (AiPositions.get(s.id).open.length || AiPositions.get(s.id + EARLY).open.length) {
           await refreshPositions(s.id);
           if (!panel || !panel.querySelector('#aiBody details[open]:not(.kz)')) render(); // đang mở mục xem thì không vẽ lại
         }
@@ -915,10 +1023,11 @@ CÁCH TRAO ĐỔI
           ${p.tps.map((t, n) => `<span>TP${n + 1} ${esc(t.price)} (${esc(t.r)}R)${n < passed ? ' ✓' : ''}</span>`).join('')}
         </div>
         <div class="ms-muted">Mở ${fmtTime(p.openedAt * 1000)} · SL gốc ${esc(p.sl0)} · dời theo cấu trúc ${esc(p.trailTf)} · giá ${esc(p.last)}</div>
+        ${AiPositions.stalled(p) ? `<div class="ai-err">⚠ Đã ${AiPositions.heldBars(p)} nến ${esc(p.tf)} mà chưa lấy được 0.5R: xem lại câu cược.</div>` : ''}
         ${p.best.entry !== p.entry ? `<div class="ms-muted">Entry đẹp nhất từng đủ điều kiện: <b>${esc(p.best.entry)}</b> (${fmtTime(p.best.at * 1000)})</div>` : ''}
       </div>`;
     }).join('');
-    if (st.n) html += `<div class="ai-p ms-muted">Đã đóng ${st.n} lệnh: ${st.win} lãi / ${st.loss} không lãi · tổng ${esc(fmtR(st.totalR))} (chưa tính spread)</div>`;
+    if (st.n) html += `<div class="ai-p ms-muted">Đã đóng ${st.n} lệnh: ${st.win} lãi / ${st.loss} không lãi · tổng ${esc(fmtR(st.totalR))} (chưa tính spread)${st.n ? ` · TB ${esc(fmtR(st.expR))}/lệnh, lãi TB ${esc(fmtR(st.avgWin))}, lỗ TB ${esc(fmtR(st.avgLoss))}` : ''}</div>`;
     const done = b.closed.filter((p) => p.res !== 'huy').slice(-10).reverse();
     if (done.length) {
       html += `<details><summary>Lệnh đã đóng gần đây</summary>${done.map((p) =>
@@ -965,6 +1074,7 @@ CÁCH TRAO ĐỔI
 
     await AiPositions.seed(id, list);
     await refreshPositions(id); // chấm TP / SL, dời SL: không tốn token
+    if (age === null || age <= STALE_MIN) registerEarly(id, snap); // code ghi ngay, kể cả khi bỏ qua AI
     if (!manual && unchanged(id, snap)) {
       state[id] = {
         ...(state[id] || {}), lastOkAt: Date.now(), dataAt: startedAt, retryAt: 0, lastError: null,
@@ -1227,13 +1337,15 @@ if (settings.notify && typeof NotificationsModule !== 'undefined') {
       : null;
     const summary = str(raw.summary).trim() || null;
     const dayPlan = str(raw.day_plan).trim() || null;
-    const hasContent = summary || dayPlan || layers || Object.keys(tfs).length || waiting || hasZones || scenarios || risks || conf !== null;
+    const check5 = raw.checklist5 && typeof raw.checklist5 === 'object' && CHECK5.some(([k]) => str(raw.checklist5[k]).trim()) ? raw.checklist5 : null;
+    const hasContent = check5 || summary || dayPlan || layers || Object.keys(tfs).length || waiting || hasZones || scenarios || risks || conf !== null;
     if (!hasContent) return null;
     return {
       should_update: true,
       reason: str(raw.reason).trim() || 'Tinh chỉnh theo trao đổi AI + Trader',
       collab_note: str(raw.collab_note).trim() || str(raw.reason).trim(),
       confidence: conf,
+      checklist5: check5,
       summary,
       day_plan: dayPlan,
       layers,
@@ -1339,6 +1451,11 @@ function applyDailyUpdate(id, upd, snap, plans) {
     }
 
     if (upd.confidence !== null) nextResult.confidence = upd.confidence;
+    // kèo đang xét đổi chiều thì bỏ 5 câu cũ, lấy lại từ số liệu mới
+    const side = snap.system.context ? snap.system.context.side : '';
+    const keep = prev && prev.result.check_side === side ? prev.result.checklist5 : null;
+    nextResult.checklist5 = mergeCheck(mergeCheck(checkFromCode(snap), keep), upd.checklist5);
+    nextResult.check_side = side;
     if (upd.summary) nextResult.summary = upd.summary;
     if (upd.day_plan) nextResult.day_plan = upd.day_plan;
     if (!nextResult.summary && nextResult.day_plan) nextResult.summary = nextResult.day_plan;
@@ -1368,6 +1485,7 @@ function applyDailyUpdate(id, upd, snap, plans) {
     const today = vnDate(now);
     const touchedNow = [];
     if (upd.summary) touchedNow.push('summary');
+    if (upd.checklist5) touchedNow.push('checklist5');
     if (upd.day_plan) touchedNow.push('day_plan');
     if (upd.layers || upd.timeframes) touchedNow.push('layers');
     if ((upd.zone_notes && upd.zone_notes.length) || (upd.trader_zones && upd.trader_zones.length)) touchedNow.push('key_levels');
@@ -1431,6 +1549,7 @@ function applyDailyUpdate(id, upd, snap, plans) {
             at: fmtTime(curDaily.at),
             source: curDaily.source || 'ai',
             bias: curDaily.result.bias,
+            checklist5: curDaily.result.checklist5 || null,
             daily_bias: curDaily.result.daily_bias,
             summary: curDaily.result.summary,
             day_plan: curDaily.result.day_plan,
@@ -1858,10 +1977,12 @@ function applyDailyUpdate(id, upd, snap, plans) {
       </div>
       <div class="ai-p ms-muted">${fmtTime(e.at)}${e.updatedAt ? ` · chỉnh ${fmtTime(e.updatedAt)}` : ''} · giá ${esc(e.price)} · ${esc(e.model)}</div>
       ${renderSyncFold(id, e)}
+      ${renderCheck5(r)}
       <p class="ai-p">${esc(r.summary)}${mark(r, 'summary')}</p>
       ${r.out_of_phase ? `<div class="ai-p ms-muted">${esc(r.out_of_phase)}</div>` : ''}
       ${r.day_plan ? `<div class="ai-sec">Kế hoạch hành động${mark(r, 'day_plan')}</div><div class="ai-plan">${esc(r.day_plan)}</div>` : ''}
       ${renderPositions(id)}
+      ${renderEarly(id)}
       ${renderOrders(e)}
       ${r.scenarios.length ? `<div class="ai-sec">Kịch bản ưu tiên${mark(r, 'scenarios')}</div>` : ''}
       ${r.scenarios
@@ -2045,6 +2166,10 @@ function applyDailyUpdate(id, upd, snap, plans) {
     else if (act === 'dropPos') {
       const btn = e.target.closest('[data-act="dropPos"]');
       if (window.confirm('Bỏ theo dõi lệnh này?')) { AiPositions.remove(view.sym, btn.dataset.key); render(true); }
+    }
+    else if (act === 'dropEarly') {
+      const btn = e.target.closest('[data-act="dropEarly"]');
+      if (window.confirm('Bỏ theo dõi lệnh vào sớm này?')) { AiPositions.remove(view.sym + EARLY, btn.dataset.key); render(true); }
     }
     else if (act === 'send') sendChat(view.sym, panel.querySelector('#aiChatInput').value);
     else if (act === 'clearChat') {
