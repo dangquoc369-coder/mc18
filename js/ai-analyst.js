@@ -946,7 +946,21 @@ CÁCH TRAO ĐỔI
   const sideText = (p) => `${p.side.toUpperCase()} ${p.tf}`;
 
   const EARLY = '#som';
+  const earlyScan = {}; // id -> kết quả lần quét vào sớm gần nhất (để biết nó có chạy)
+  function earlyStatus(id) {
+    const s = earlyScan[id];
+    if (!s) return 'Chưa quét lần nào từ khi mở app: bấm phân tích để quét.';
+    if (s.missing) return 'Chưa quét được: file ai-indicators.js đang chạy là bản cũ.';
+    if (s.closed) return `Quét lúc ${fmtTime(s.at)}: nến đã cũ ${s.age} phút (thị trường có thể đóng cửa), không ghi lệnh.`;
+    return `Quét lúc ${fmtTime(s.at)}: ${s.n ? `${s.n} tín hiệu đủ điều kiện` : 'chưa có kèo nào đủ 3 điều kiện (đã hồi đủ, giữ được đất, RSI qua EMA9)'}.`;
+  }
+
   function registerEarly(id, snap) {
+    const age = snap.data_freshness ? snap.data_freshness.forming_candle_age_minutes : null;
+    const closed = age !== null && age > STALE_MIN;
+    const found = snap.system.early_entries;
+    earlyScan[id] = { at: Date.now(), age, closed, missing: !found, n: (found || []).length };
+    if (closed) return;
     const opened = AiPositions.register(id + EARLY, snap.system.early_entries, Date.now());
     if (settings.notify && typeof NotificationsModule !== 'undefined') {
       opened.forEach((p) => NotificationsModule.notify(`AI · ${id}`, `Vào sớm (nếu có trực giác): ${sideText(p)} vào ${p.entry}, SL ${p.sl}`));
@@ -956,10 +970,10 @@ CÁCH TRAO ĐỔI
   function renderEarly(id) {
     const b = AiPositions.get(id + EARLY);
     const done = b.closed.filter((p) => p.res !== 'huy');
-    if (!b.open.length && !done.length) return '';
     const line = (name, s) => `<div class="ai-p ms-muted">${name}: ${s.n ? `${s.n} lệnh đã đóng · ${s.win} lãi / ${s.loss} không lãi · tổng ${esc(fmtR(s.totalR))} · TB ${esc(fmtR(s.expR))}/lệnh` : 'chưa có lệnh đóng'}</div>`;
     return `<div class="ai-sec">Vào sớm (nếu có trực giác)</div>
       <div class="ai-p ms-muted">Ít bằng chứng hơn setup chuẩn: chưa có cấu trúc hệ thống. SL sau mốc giữ đất.</div>
+      <div class="ai-p">${esc(earlyStatus(id))}</div>
       ${b.open.map((p) => `<div class="ai-order ${p.side}">
         <div class="ai-order-top"><span class="ai-side ${p.side}">${esc(sideText(p))}</span>
           <span class="ai-chip"><b>${esc(fmtR(AiPositions.rAt(p, p.last)))}</b></span>
@@ -1061,6 +1075,7 @@ CÁCH TRAO ĐỔI
     const age = snap.data_freshness ? snap.data_freshness.forming_candle_age_minutes : null;
 
     if (!manual && age !== null && age !== undefined && age > STALE_MIN) {
+      registerEarly(id, snap); // chỉ cập nhật trạng thái, không ghi lệnh
       state[id] = {
         ...(state[id] || {}),
         lastOkAt: Date.now(),
@@ -1074,7 +1089,7 @@ CÁCH TRAO ĐỔI
 
     await AiPositions.seed(id, list);
     await refreshPositions(id); // chấm TP / SL, dời SL: không tốn token
-    if (age === null || age <= STALE_MIN) registerEarly(id, snap); // code ghi ngay, kể cả khi bỏ qua AI
+    registerEarly(id, snap); // code ghi ngay, kể cả khi bỏ qua AI
     if (!manual && unchanged(id, snap)) {
       state[id] = {
         ...(state[id] || {}), lastOkAt: Date.now(), dataAt: startedAt, retryAt: 0, lastError: null,
