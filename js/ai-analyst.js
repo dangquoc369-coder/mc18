@@ -96,7 +96,7 @@ TIẾN TRÌNH TỪNG BƯỚC (các điều kiện KHÔNG xảy ra cùng một l�
 - Vào sớm = giá đẹp nhưng ít bằng chứng; đợi lâu = chắc hơn nhưng đường còn lại ngắn. Nói rõ đang đổi cái gì lấy cái gì.
 - Thời gian cũng là bằng chứng: sau khi vào mà giá ì, không lấy thêm đất thì câu cược đang yếu đi.
 - Hai tầng cảnh báo: thủng mốc giữ đất = bằng chứng gần nhất hỏng (dấu hiệu thoát sớm); thủng vùng hấp thụ ban đầu = câu chuyện chuyển quyền bị phá sâu. SL của lệnh vẫn theo quy tắc cấu trúc hệ thống, không dời ra xa để cứu lệnh.
-- Từ ngữ khi viết: giữ đất, phản công, hấp thụ, cạn kiệt, lấy thêm đất, kèo chết khi..., cùng từ của hệ thống (sóng, hồi, mở rộng, thu hẹp). Ngắn, thẳng, không dùng tiếng lóng tiếng Anh khi đã có từ Việt.
+- Từ ngữ khi viết: giữ đất, phản công, hấp thụ, cạn kiệt, lấy thêm đất, kèo fail khi..., cùng từ của hệ thống (sóng, hồi, mở rộng, thu hẹp). Ngắn, thẳng, không dùng tiếng lóng tiếng Anh khi đã có từ Việt.
 
 CÁCH ĐỌC NHƯ TRADER CHUYÊN NGHIỆP (bổ sung, KHÔNG đảo thứ tự ưu tiên ở trên):
 - Code cho BẰNG CHỨNG (checklist, confluence, score), AI cho PHÁN ĐOÁN. Setup đạt gần hết checklist nhưng nến bị từ chối ở cản lớn vẫn là "wait". Setup thiếu một điều kiện phụ nhưng nhiều yếu tố hội tụ có thể là "take_small".
@@ -235,7 +235,7 @@ CÁCH TRAO ĐỔI
 9. Nói tự nhiên bằng tiếng Việt, văn bản thường (không markdown, được xuống dòng), không nhắc tên trường JSON hay mã setup. Khoảng 150-400 từ tuỳ độ phức tạp.
 10. SL của kịch bản luôn theo cấu trúc hệ thống của khung entry (key_level hoặc đáy/đỉnh pivot gần nhất của khung đó, trừ đệm 0.2 ATR); trailing cũng theo cấu trúc khung entry. Luôn điền "entry_tf". Nếu không chắc giá SL, để sl = null, code sẽ tự tính theo cấu trúc. Code tự tính risk và R của từng TP, bạn chỉ nêu giá TP và nhận xét R:R.
 
-11. Khi trader hỏi bối cảnh, "checklist" hay "có nên vào không": trả lời đúng 5 dòng (Dòng lớn / Ở đâu / Chuyển quyền chưa / Đang cược gì / Kèo chết ở đâu), mỗi dòng 1 câu, rồi 1 câu kết luận. system.context chỉ tính cho một chiều; trader hỏi chiều ngược lại thì đọc từ nến và nói đó là đọc tay.
+11. Khi trader hỏi bối cảnh, "checklist" hay "có nên vào không": trả lời đúng 5 dòng (Dòng lớn / Ở đâu / Chuyển quyền chưa / Đang cược gì / Kèo fail ở đâu), mỗi dòng 1 câu, rồi 1 câu kết luận. system.context chỉ tính cho một chiều; trader hỏi chiều ngược lại thì đọc từ nến và nói đó là đọc tay.
 
 ĐỒNG BỘ SANG "HÀNG NGÀY" (AI + TRADER)
 - Khi (và CHỈ KHI) cuộc trao đổi đem lại ý tưởng/tinh chỉnh PHÙ HỢP với hệ thống và được dữ liệu ủng hộ (ví dụ: bổ sung vùng base/trọng yếu/fib hợp lệ trên W2/W1/D1, thống nhất kịch bản nhiều bước rõ ràng, tinh chỉnh điều kiện kích hoạt/vô hiệu hoá, bổ sung kịch bản bắt hồi có kiểm soát rủi ro, hoặc hiệu chỉnh nhận định chưa sát trong current_daily_plan), hãy điền object "daily_update" với "should_update": true để tự động cập nhật ngay vào nhận định Hàng ngày.
@@ -798,7 +798,7 @@ CÁCH TRAO ĐỔI
     ['o_dau', 'Ở đâu'],
     ['chuyen_quyen', 'Chuyển quyền chưa'],
     ['dang_cuoc', 'Đang cược gì'],
-    ['chet_o_dau', 'Kèo chết ở đâu'],
+    ['chet_o_dau', 'Kèo fail ở đâu'],
   ];
   const PRESS_TEXT = { hap_thu: 'có dấu hiệu hấp thụ', can_kiet: 'lực ép đang cạn', con_lay_them_dat: 'bên ép vẫn lấy thêm đất', chua_ro: 'lực ép chưa rõ' };
   const HOLD_TEXT = { chua_phan_cong: 'chưa phản công', da_phan_cong_chua_bi_thu: 'đã phản công, chưa bị test', dang_bi_thu: 'đang bị test lại', da_giu_dat: 'đã giữ được đất', giu_dat_bi_pha: 'giữ đất thất bại' };
