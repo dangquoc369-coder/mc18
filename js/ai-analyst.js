@@ -60,6 +60,7 @@ BẢNG KHUNG (sóng lớn -> khung quyết định -> khung entry):
  H8-H12 -> H1/H2 -> M15/M30
  H6-H8 -> M30/H1 -> M10/M15
  H4-H6 -> M15/M30 -> M5/M10
+ LUẬT CẶP KHUNG: khung quyết định phải lớn hơn khung entry ít nhất 4 lần (ví dụ H12-H2, H4-H1, H1-M15, M30-M5). Cặp gần hơn (H12-H4, H2-H1, H1-M30, M15-M5...) KHÔNG dùng để vào lệnh.
 KHUNG QUYẾT ĐỊNH: trước đó cùng xu hướng khung lớn, nay điều chỉnh rõ, 3 đường RSI mở rộng, chưa phá trọng yếu; khi khung nhỏ quay lại xu hướng thì 3 đường RSI của nó THU HẸP.
 
 QUY TRÌNH: khung lớn có sóng -> chờ điều chỉnh -> xác định khung quyết định -> giá về trọng yếu/hỗ trợ -> RSI thu hẹp -> khung nhỏ tạo cấu trúc cùng hướng -> RSI khung entry đóng trên WMA45 -> vào lệnh -> dời SL theo cấu trúc hệ thống đúng khung entry của setup.
