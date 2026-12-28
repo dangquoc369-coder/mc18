@@ -146,14 +146,39 @@ const AiPositions = (function () {
     if (b.open.length) await update(id);
   }
 
+  /** Sổ "Vào sớm 2 khung": nhận kết quả chạy lại. Chỉ thêm lệnh CÒN CHẠY; lệnh ghi muộn được đánh dấu hist. */
+  function syncBuilt(id, signals, nowSec) {
+    const b = of(id);
+    const added = [];
+    const closed = signals.filter((s) => s.res);
+    b.replay = summary(closed);
+    signals.filter((s) => !s.res).forEach((s) => {
+      const known = (p) => p.key === s.key;
+      if (b.open.some(known) || b.closed.some(known) || (b.dismissed || []).includes(s.key)) return;
+      if (b.open.some((p) => p.side === s.side && p.tf === s.tf)) return; // mỗi chiều 1 lệnh cho mỗi khung entry
+      const sec = TF_SEC[s.tf] || 3600;
+      const pos = { ...s, hist: nowSec - s.openedAt > Math.max(2 * sec, 7200), m5: Math.floor((s.bars * sec) / BAR) };
+      delete pos.bars;
+      b.open.push(pos);
+      added.push(pos);
+    });
+    save();
+    return added;
+  }
+
   function remove(id, key) {
     const b = of(id);
+    b.dismissed = [...(b.dismissed || []), key].slice(-100);
     b.open = b.open.filter((p) => p.key !== key);
     save();
   }
 
   function stats(id) {
-    const done = of(id).closed.filter((p) => p.res !== 'huy');
+    return summary(of(id).closed.filter((p) => !p.hist)); // lệnh dựng lại từ lịch sử không tính vào số liệu thật
+  }
+
+  function summary(list) {
+    const done = list.filter((p) => p.res !== 'huy');
     const avg = (a) => (a.length ? Number((a.reduce((s, p) => s + p.r, 0) / a.length).toFixed(2)) : 0);
     const wins = done.filter((p) => p.r > 0);
     const losses = done.filter((p) => p.r <= 0);
@@ -181,5 +206,5 @@ const AiPositions = (function () {
   }
 
   const get = (id) => of(id);
-  return { register, advance, update, seed, remove, get, stats, promptText, rAt, heldBars, stalled };
+  return { register, advance, update, seed, remove, get, stats, promptText, rAt, heldBars, stalled, syncBuilt };
 })();
