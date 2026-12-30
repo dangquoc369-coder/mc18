@@ -74,7 +74,7 @@ const Store = (function () {
           slTimeframe: saved.slTimeframe || null,
           breakoutVisible: saved.breakoutVisible !== undefined ? !!saved.breakoutVisible : false,
           signalAlertEnabled: !!saved.signalAlertEnabled,
-          signalMode: saved.signalMode === 'ma' ? 'ma' : 'breakout',
+          signalMode: ['ma', 'two'].includes(saved.signalMode) ? saved.signalMode : 'breakout',
         };
       });
     }
@@ -336,7 +336,7 @@ const Store = (function () {
   function setPaneSignalMode(paneId, mode) {
     const pane = getPane(paneId);
     if (!pane) return;
-    const next = mode === 'ma' ? 'ma' : 'breakout';
+    const next = mode === 'ma' || mode === 'two' ? mode : 'breakout';
     if (pane.signalMode === next) return;
     pane.signalMode = next;
     savePanes();
@@ -345,7 +345,7 @@ const Store = (function () {
  
   function getPaneSignalMode(paneId) {
     const pane = getPane(paneId);
-    return pane && pane.signalMode === 'ma' ? 'ma' : 'breakout';
+    return pane && (pane.signalMode === 'ma' || pane.signalMode === 'two') ? pane.signalMode : 'breakout';
   }
  
   function getEnabledSignalTimeframes() {

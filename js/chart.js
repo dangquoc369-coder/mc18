@@ -774,6 +774,7 @@ if (performance.now() < suppressFutureUntil) return;
 
     // ===== Chế độ tín hiệu BUY/SELL: 'breakout' (mặc định) | 'ma' (MA Tự Co Giãn) =====
     const maSignal = MaSignalModule.create(paneId);
+    const twoSignal = TwoSignalModule.create(paneId); // chế độ 'two': 2 khung (quyết định + entry)
     const structure = StructureModule.create(paneId); // chỉ báo "Cấu Trúc" (độc lập, không BUY/SELL)
     let signalMode = 'breakout';
     let signalVisible = false;
@@ -782,6 +783,10 @@ if (performance.now() < suppressFutureUntil) return;
  
     maSignal.setOnNewSignal((direction, time) => {
       if (signalMode === 'ma') EventBus.emit('pane:newSignal', { paneId: paneId, direction: direction, time: time });
+    });
+
+    twoSignal.setOnNewSignal((direction, time) => {
+      if (signalMode === 'two') EventBus.emit('pane:newSignal', { paneId, direction, time });
     });
 
     breakout.setOnNewSignal((direction, time) => {
@@ -805,8 +810,19 @@ if (performance.now() < suppressFutureUntil) return;
       structure.run({ entryCandles: currentCandles, timeframe: p ? p.timeframe : null });
     }
 
+    function runTwoSignal() {
+      const p = Store.getPane(paneId);
+      twoSignal.run({
+        entryCandles: currentCandles,
+        timeframe: p ? p.timeframe : null,
+        symbol: p ? p.symbol : null,
+        backtest: !!breakout.getConfig().backtest, // dùng chung ô "Backtest" trong hộp cài đặt
+      });
+    }
+
     function runBreakout() {
       runMaSignal();
+      runTwoSignal();
       runStructure();
       breakout.run({
         entryCandles: currentCandles,
@@ -1002,7 +1018,7 @@ if (performance.now() < suppressFutureUntil) return;
       if (ichimokuActive()) out.push({ color: '#2962ff', text: 'Ichimoku' });
       if (volumeVisible) out.push({ color: CANDLE_UP, text: 'Volume' });
       if (structure.isEnabled()) out.push({ color: structure.getConfig().style.upColor, text: 'Cấu Trúc' });
-      if (signalVisible) out.push({ color: '#f5c518', text: signalMode === 'ma' ? 'BUY/SELL · MA' : 'BUY/SELL' });
+      if (signalVisible) out.push({ color: '#f5c518', text: signalMode === 'ma' ? 'BUY/SELL · MA' : signalMode === 'two' ? 'BUY/SELL · 2 Khung' : 'BUY/SELL' });
       return out;
     }
 
@@ -1077,6 +1093,7 @@ if (performance.now() < suppressFutureUntil) return;
 
       breakout.init(chart, candleSeries);
       maSignal.init(chart, candleSeries);
+      twoSignal.init(chart, candleSeries);
       structure.init(chart, candleSeries);
 
       volumeSeries = chart.addSeries(LightweightCharts.HistogramSeries, {
@@ -2293,10 +2310,11 @@ function mergeMaTrailCandles(latest) {
 
     /** Chọn chế độ tín hiệu + bật/tắt hiển thị (app.js gọi theo cấu hình pane). */
     function setSignalState(mode, visible) {
-      signalMode = mode === 'ma' ? 'ma' : 'breakout';
+      signalMode = mode === 'ma' || mode === 'two' ? mode : 'breakout';
       signalVisible = !!visible;
       breakout.setVisible(signalVisible && signalMode === 'breakout');
       maSignal.setVisible(signalVisible && signalMode === 'ma');
+      twoSignal.setVisible(signalVisible && signalMode === 'two');
       scheduleRecompute(false);
     }
  
@@ -2401,6 +2419,7 @@ function mergeMaTrailCandles(latest) {
       if (ctxMenuHandle) { ctxMenuHandle.destroy(); ctxMenuHandle = null; }
       if (drawing) drawing.flushSave(); // lưu nốt hình vẽ trước khi huỷ
       maSignal.destroy();
+      twoSignal.destroy();
       structure.destroy();
       if (resizeObserver) resizeObserver.disconnect();
       if (recomputeRafId !== null) {

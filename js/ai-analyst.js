@@ -60,7 +60,6 @@ BẢNG KHUNG (sóng lớn -> khung quyết định -> khung entry):
  H8-H12 -> H1/H2 -> M15/M30
  H6-H8 -> M30/H1 -> M10/M15
  H4-H6 -> M15/M30 -> M5/M10
- LUẬT CẶP KHUNG: khung quyết định phải lớn hơn khung entry ít nhất 4 lần (ví dụ H12-H2, H4-H1, H1-M15, M30-M5). Cặp gần hơn (H12-H4, H2-H1, H1-M30, M15-M5...) KHÔNG dùng để vào lệnh.
 KHUNG QUYẾT ĐỊNH: trước đó cùng xu hướng khung lớn, nay điều chỉnh rõ, 3 đường RSI mở rộng, chưa phá trọng yếu; khi khung nhỏ quay lại xu hướng thì 3 đường RSI của nó THU HẸP.
 
 QUY TRÌNH: khung lớn có sóng -> chờ điều chỉnh -> xác định khung quyết định -> giá về trọng yếu/hỗ trợ -> RSI thu hẹp -> khung nhỏ tạo cấu trúc cùng hướng -> RSI khung entry đóng trên WMA45 -> vào lệnh -> dời SL theo cấu trúc hệ thống đúng khung entry của setup.
@@ -910,7 +909,7 @@ CÁCH TRAO ĐỔI
 
   function slimSnapshot(snap) {
     const s = prune(JSON.parse(JSON.stringify(snap)));
-    if (s.system) { delete s.system.early_entries; delete s.system.two_frame; }
+    if (s.system) delete s.system.early_entries;
     Object.values(s.timeframes || {}).forEach((f) => {
       const rows = f.recent_candles && f.recent_candles.rows;
       // last_closed trùng dòng cuối recent_candles
@@ -973,8 +972,7 @@ CÁCH TRAO ĐỔI
     const done = b.closed.filter((p) => p.res !== 'huy');
     const line = (name, s) => `<div class="ai-p ms-muted">${name}: ${s.n ? `${s.n} lệnh đã đóng · ${s.win} lãi / ${s.loss} không lãi · tổng ${esc(fmtR(s.totalR))} · TB ${esc(fmtR(s.expR))}/lệnh` : 'chưa có lệnh đóng'}</div>`;
     return `<div class="ai-sec">Vào sớm (nếu có trực giác)</div>
-      <div class="ai-p ms-muted">Ít bằng chứng hơn setup chuẩn.</div>
-      <div class="ai-p"><b>Loại giữ đất</b>: 3 khung như cũ, chưa cần cấu trúc hệ thống, SL sau mốc giữ đất.</div>
+      <div class="ai-p ms-muted">Ít bằng chứng hơn setup chuẩn: chưa có cấu trúc hệ thống. SL sau mốc giữ đất.</div>
       <div class="ai-p">${esc(earlyStatus(id))}</div>
       ${b.open.map((p) => `<div class="ai-order ${p.side}">
         <div class="ai-order-top"><span class="ai-side ${p.side}">${esc(sideText(p))}</span>
@@ -986,53 +984,13 @@ CÁCH TRAO ĐỔI
         <div class="ms-muted">Mở ${fmtTime(p.openedAt * 1000)} · SL gốc ${esc(p.sl0)}</div>
         ${AiPositions.stalled(p) ? '<div class="ai-err">⚠ Giá đang ì, chưa lấy thêm đất.</div>' : ''}
       </div>`).join('')}
-      ${line('Giữ đất', AiPositions.stats(id + EARLY))}
+      ${line('Vào sớm', AiPositions.stats(id + EARLY))}
       ${line('Setup chuẩn', AiPositions.stats(id))}
-      ${done.length ? `<details><summary>Lệnh giữ đất đã đóng</summary>${done.slice(-10).reverse().map((p) =>
-        `<div class="ai-p">${esc(sideText(p))} vào ${esc(p.entry)} → ${p.res === 'tp' ? 'TP' : 'SL'} ${esc(p.exit)} · <b>${esc(fmtR(p.r))}</b> · ${fmtTime(p.closedAt * 1000)}</div>`).join('')}</details>` : ''}
-      ${renderTwo(id)}`;
-  }
-
-  const TWOF = '#2k';
-  const twoScan = {};
-  function registerTwo(id, snap) {
-    const found = snap.system.two_frame;
-    twoScan[id] = { at: Date.now(), missing: !found };
-    if (!found) return;
-    const added = AiPositions.syncBuilt(id + TWOF, found, Math.floor(Date.now() / 1000));
-    if (settings.notify && typeof NotificationsModule !== 'undefined') {
-      added.filter((p) => !p.hist).forEach((p) => NotificationsModule.notify(`AI · ${id}`, `Vào sớm 2 khung: ${sideText(p)} ${p.decision_tf}/${p.tf} vào ${p.entry}, SL ${p.sl}`));
-    }
-  }
-
-  function renderTwo(id) {
-    const b = AiPositions.get(id + TWOF);
-    const s = twoScan[id];
-    const done = b.closed.filter((p) => p.res !== 'huy');
-    const sum = (x) => (x && x.n ? `${x.n} lệnh đã đóng · ${x.win} lãi / ${x.loss} không lãi · tổng ${esc(fmtR(x.totalR))} · TB ${esc(fmtR(x.expR))}/lệnh` : 'chưa có lệnh đóng');
-    const state = !s ? 'Chưa quét từ khi mở app: bấm phân tích để quét.'
-      : s.missing ? 'Chưa quét được (file ai-indicators.js cũ hoặc lỗi).'
-      : `Quét lúc ${fmtTime(s.at)}: ${b.open.length ? `${b.open.length} lệnh đang chạy` : 'không có lệnh nào đang chạy'}.`;
-    return `<div class="ai-p"><b>Loại 2 khung</b> (quyết định + entry): không xét khung xu hướng, có thể ngược dòng lớn.</div>
-      <div class="ai-p">${esc(state)}</div>
-      ${b.open.slice().sort((x, y) => y.openedAt - x.openedAt).map((p) => `<div class="ai-order ${p.side}">
-        <div class="ai-order-top"><span class="ai-side ${p.side}">${esc(sideText(p))}</span>
-          <span class="ai-chip">${esc(p.decision_tf)} → ${esc(p.tf)} · ${p.struct === 'thường' ? 'phá CHoCH' : 'cấu trúc hệ thống'}</span>
-          <span class="ai-chip"><b>${esc(fmtR(AiPositions.rAt(p, p.last)))}</b></span>
-          <button class="ai-copy" data-act="dropTwo" data-key="${esc(p.key)}">Bỏ theo dõi</button></div>
-        <div class="ai-order-px"><span>Vào <b>${esc(p.entry)}</b></span><span>SL <b class="sl">${esc(p.sl)}</b></span>
-          ${p.tps.map((t, n) => `<span>TP${n + 1} ${esc(t.price)} (${esc(t.r)}R)</span>`).join('')}</div>
-        <div class="ms-muted">Tín hiệu ${fmtTime(p.openedAt * 1000)} · SL gốc ${esc(p.sl0)}${p.hist ? ' · tín hiệu cũ, giá đã đi từ điểm vào' : ''}</div>
-        ${AiPositions.stalled(p) ? '<div class="ai-err">⚠ Giá đang ì, chưa lấy thêm đất.</div>' : ''}
-      </div>`).join('')}
-      <div class="ai-p ms-muted">2 khung, ghi từ lúc dùng: ${sum(AiPositions.stats(id + TWOF))}</div>
-      <div class="ai-p ms-muted">2 khung, chạy lại quá khứ (300 nến mỗi khung entry, chưa trừ phí): ${sum(b.replay)}</div>
-      ${done.length ? `<details><summary>Lệnh 2 khung đã đóng</summary>${done.slice(-10).reverse().map((p) =>
-        `<div class="ai-p">${esc(sideText(p))} ${esc(p.tf)} vào ${esc(p.entry)} → ${p.res === 'tp' ? 'TP' : 'SL'} ${esc(p.exit)} · <b>${esc(fmtR(p.r))}</b> · ${fmtTime(p.closedAt * 1000)}</div>`).join('')}</details>` : ''}`;
+      ${done.length ? `<details><summary>Lệnh vào sớm đã đóng</summary>${done.slice(-10).reverse().map((p) =>
+        `<div class="ai-p">${esc(sideText(p))} vào ${esc(p.entry)} → ${p.res === 'tp' ? 'TP' : 'SL'} ${esc(p.exit)} · <b>${esc(fmtR(p.r))}</b> · ${fmtTime(p.closedAt * 1000)}</div>`).join('')}</details>` : ''}`;
   }
 
   async function refreshPositions(id) {
-    await AiPositions.update(id + TWOF);
     await AiPositions.update(id + EARLY);
     const ev = await AiPositions.update(id);
     if (settings.notify && typeof NotificationsModule !== 'undefined') {
@@ -1050,7 +1008,7 @@ CÁCH TRAO ĐỔI
     for (const s of SYMBOLS) {
       try {
         await AiPositions.seed(s.id, history[s.id]);
-        if (AiPositions.get(s.id).open.length || AiPositions.get(s.id + EARLY).open.length || AiPositions.get(s.id + TWOF).open.length) {
+        if (AiPositions.get(s.id).open.length || AiPositions.get(s.id + EARLY).open.length) {
           await refreshPositions(s.id);
           if (!panel || !panel.querySelector('#aiBody details[open]:not(.kz)')) render(); // đang mở mục xem thì không vẽ lại
         }
@@ -1118,7 +1076,6 @@ CÁCH TRAO ĐỔI
 
     if (!manual && age !== null && age !== undefined && age > STALE_MIN) {
       registerEarly(id, snap); // chỉ cập nhật trạng thái, không ghi lệnh
-      registerTwo(id, snap); // lệnh còn chạy trong quá khứ vẫn hiện khi thị trường đóng cửa
       state[id] = {
         ...(state[id] || {}),
         lastOkAt: Date.now(),
@@ -1133,7 +1090,6 @@ CÁCH TRAO ĐỔI
     await AiPositions.seed(id, list);
     await refreshPositions(id); // chấm TP / SL, dời SL: không tốn token
     registerEarly(id, snap); // code ghi ngay, kể cả khi bỏ qua AI
-    registerTwo(id, snap);
     if (!manual && unchanged(id, snap)) {
       state[id] = {
         ...(state[id] || {}), lastOkAt: Date.now(), dataAt: startedAt, retryAt: 0, lastError: null,
@@ -2229,10 +2185,6 @@ function applyDailyUpdate(id, upd, snap, plans) {
     else if (act === 'dropEarly') {
       const btn = e.target.closest('[data-act="dropEarly"]');
       if (window.confirm('Bỏ theo dõi lệnh vào sớm này?')) { AiPositions.remove(view.sym + EARLY, btn.dataset.key); render(true); }
-    }
-    else if (act === 'dropTwo') {
-      const btn = e.target.closest('[data-act="dropTwo"]');
-      if (window.confirm('Bỏ theo dõi lệnh này?')) { AiPositions.remove(view.sym + TWOF, btn.dataset.key); render(true); }
     }
     else if (act === 'send') sendChat(view.sym, panel.querySelector('#aiChatInput').value);
     else if (act === 'clearChat') {

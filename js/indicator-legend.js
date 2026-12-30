@@ -407,7 +407,7 @@ const IndicatorLegend = (function () {
 
     const name = document.createElement('span');
     name.className = 'indicator-name';
-    name.textContent = Store.getPaneSignalMode && Store.getPaneSignalMode(paneId) === 'ma' ? 'BUY/SELL · MA' : 'BUY/SELL';
+    name.textContent = Store.getPaneSignalMode && Store.getPaneSignalMode(paneId) === 'ma' ? 'BUY/SELL · MA' : Store.getPaneSignalMode && Store.getPaneSignalMode(paneId) === 'two' ? 'BUY/SELL · 2 Khung' : 'BUY/SELL';
 
     const gear = document.createElement('span');
     gear.className = 'indicator-gear';
@@ -559,7 +559,7 @@ const IndicatorLegend = (function () {
  
     const modeSelect = document.createElement('select');
     const currentMode = Store.getPaneSignalMode ? Store.getPaneSignalMode(paneId) : 'breakout';
-    [['breakout', 'Breakout (mặc định)'], ['ma', 'MA Tự Co Giãn']].forEach(([value, text]) => {
+    [['breakout', 'Breakout (mặc định)'], ['ma', 'MA Tự Co Giãn'], ['two', '2 Khung (quyết định + entry)']].forEach(([value, text]) => {
       const opt = document.createElement('option');
       opt.value = value;
       opt.textContent = text;

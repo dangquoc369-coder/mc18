@@ -70,10 +70,6 @@ const AiIndicators = (function () {
   const CONTEXT_TFS = ['MN', 'W3', 'W2']; // chỉ để xem bối cảnh, thiếu cũng không sao
   const ORDER = Object.keys(TF); // nhỏ -> lớn
   const rank = (tf) => ORDER.indexOf(tf);
-  // Khung quyết định phải lớn hơn khung entry ÍT NHẤT MIN_TF_RATIO lần (áp cho cả setup chuẩn và vào sớm)
-  const MIN_TF_RATIO = 4;
-  const farEnough = (dTf, eTf) => !eTf || TF[dTf].sec >= MIN_TF_RATIO * TF[eTf].sec;
-  const decisionTfs = (row, eTf) => row.decision.concat(midFrames(row)).filter((d) => farEnough(d, eTf));
 
   // Bảng mapping (mục IX)
   const MAP = [
@@ -622,12 +618,11 @@ const AiIndicators = (function () {
   const strongPull = (k) => k.maxSpread >= CFG.pullbackSpread && k.rsiDrop >= CFG.pullbackRsiMove;
 
   // Chọn khung hồi: ưu tiên khung LỚN NHẤT có nhịp hồi "đủ" (giá về vùng HOẶC RSI hồi mở rộng mạnh) và chưa phá trọng yếu.
-  function pickDecision(A, row, dir, onlyTf, entryTf) {
+  function pickDecision(A, row, dir, onlyTf) {
     const mk = (tf, mid) => ({ tf, mid, v: !onlyTf || tf === onlyTf ? view(A, tf, dir) : null });
     const cands = row.decision
       .map((tf) => mk(tf, false))
       .concat(midFrames(row).map((tf) => mk(tf, true)))
-      .filter((x) => farEnough(x.tf, entryTf))
       .filter((x) => x.v && x.v.mom && x.v.mom.correction && x.v.st.trend !== -1)
       .map((x) => {
         const k = x.v.mom.correction;
@@ -739,8 +734,8 @@ function evaluateRow(A, row, dir, mode, price, px, opt = {}) {
       if (!isAnchorRow) check(`Khung lớn ${anchorTf} cũng đang ${word}`, `Khung lớn ${anchorTf} chưa có xu hướng ${word}`, anchor.st.trend === 1, false);
     }
 
-    const decision = pickDecision(A, row, dir, opt.decisionTf, opt.entryTf);
-    check(`Đã có nhịp hồi để chờ vào lệnh`, `Chưa có nhịp hồi ở ${decisionTfs(row, opt.entryTf).join('/')}: chờ giá hồi ngược lại rồi mới tính`, decision);
+    const decision = pickDecision(A, row, dir, opt.decisionTf);
+    check(`Đã có nhịp hồi để chờ vào lệnh`, `Chưa có nhịp hồi ở ${row.decision.concat(midFrames(row)).join('/')}: chờ giá hồi ngược lại rồi mới tính`, decision);
     if (decision) {
       const k = decision.v.mom.correction;
       check(`Nhịp hồi ${decision.tf} chưa đi quá sâu (RSI chưa qua mốc ${rsiKeyLevel})`, `Nhịp hồi ${decision.tf} đã đi quá sâu (RSI qua mốc ${rsiKeyLevel}): có thể đang đảo chiều`, k.keyOk);
@@ -812,6 +807,7 @@ function evaluateRow(A, row, dir, mode, price, px, opt = {}) {
     const closeWord = dir === 1 ? 'trên' : 'dưới';
     const extWord = dir === 1 ? 'đáy' : 'đỉnh';
     const trendBad = trend.v.mom.rsi < CFG.rsiKey - CFG.rsiKeyTol || isSideway(trend.v);
+    const mids = midFrames(row);
     let phase;
     let phaseLabel;
     let nextStep;
@@ -824,7 +820,7 @@ function evaluateRow(A, row, dir, mode, price, px, opt = {}) {
     } else if (!dCorr) {
       phase = 1;
       phaseLabel = 'cho_hoi';
-      nextStep = `Chờ ${decisionTfs(row, opt.entryTf).join('/')} hồi ngược lại (RSI cắt ${dir === 1 ? 'xuống dưới' : 'lên trên'} 2 đường trung bình của nó)`;
+      nextStep = `Chờ ${row.decision.concat(mids).join('/')} hồi ngược lại (RSI cắt ${dir === 1 ? 'xuống dưới' : 'lên trên'} 2 đường trung bình của nó)`;
     } else if (!decision.ok) {
       phase = 2;
       phaseLabel = 'dang_hoi';
@@ -983,11 +979,10 @@ function evaluateRow(A, row, dir, mode, price, px, opt = {}) {
 
   // Mỗi khung entry được chấm RIÊNG, thử với từng khung quyết định: khung nào đạt trước thì ra setup trước.
   function evaluateRowAll(A, row, dir, mode, price, px, earlyMap) {
+    const decTfs = [undefined].concat(row.decision, midFrames(row));
     const perEntry = row.entry
-      .filter((etf) => decisionTfs(row, etf).length) // khung entry không có khung quyết định đủ xa thì bỏ
       .map((etf) => {
         let best = null;
-        const decTfs = [undefined].concat(decisionTfs(row, etf));
         decTfs.forEach((dtf) => {
           const s = evaluateRow(A, row, dir, mode, price, px, { entryTf: etf, decisionTf: dtf });
           if (s && s.early) earlyMap.set(`${s.side}-${s.entry_tf}`, s.early);
@@ -1696,144 +1691,6 @@ function evaluateRow(A, row, dir, mode, price, px, opt = {}) {
     return strip(ctx);
   }
 
-  // ===================== VÀO SỚM 2 KHUNG (khung quyết định + khung entry, KHÔNG xét khung xu hướng) =====================
-  // Khung quyết định: 3 đường RSI mở rộng ngược chiều lệnh. Khung entry: tạo cấu trúc theo chiều lệnh
-  // (hệ thống, HOẶC cấu trúc thường vừa phá CHoCH) sau khi nhịp mở rộng bắt đầu, làm khung quyết định thu hẹp -> vào luôn.
-  // Chạy lại từng nến entry trong quá khứ, mỗi bước chỉ dùng dữ liệu đã đóng tại thời điểm đó.
-  const TWO = { look: 300, window: 400 }; // số nến entry nhìn lại, số nến dùng để đọc cấu trúc
-
-  function twoFramePairs() {
-    const m = {};
-    MAP.forEach((row) => row.entry.forEach((e) => {
-      m[e] = m[e] || [];
-      row.decision.forEach((d) => { if (farEnough(d, e) && !m[e].includes(d)) m[e].push(d); });
-    }));
-    Object.values(m).forEach((l) => l.sort((a, b) => rank(b) - rank(a))); // khung lớn xét trước
-    return m;
-  }
-
-  function seriesOf(closed, dir) {
-    const c = dir === 1 ? closed : mirror(closed);
-    const rsi = rsiCalc(c, CFG.rsi).rsi;
-    return { c, raw: closed, r: rsi, e: ema(rsi, CFG.rsiEma), w: wma(rsi, CFG.rsiWma), e21: ema(c.map((x) => x.close), CFG.ema), atr: atrCalc(c, CFG.atr), eps: new Map() };
-  }
-
-  // Nhịp mở rộng ngược chiều còn đang chạy và đã bắt đầu thu hẹp, tại nến j của khung quyết định
-  function narrowingAt(s, j) {
-    if (s.eps.has(j)) return s.eps.get(j);
-    let out = null;
-    const from = Math.max(0, j - 249);
-    const r = s.r.slice(from, j + 1);
-    const e = s.e.slice(from, j + 1);
-    const w = s.w.slice(from, j + 1);
-    const i = r.length - 1;
-    if (i >= 2 && r[i] !== null && e[i] !== null && w[i] !== null && r[i - 2] !== null) {
-      const wave = rsiWaves(r, e, w).filter((x) => x.maxSpread >= CFG.minSpread).pop();
-      const running = wave && (wave.recrossIdx === null || i - wave.recrossIdx <= CFG.corrDoneBars);
-      const spread = Math.max(r[i], e[i], w[i]) - Math.min(r[i], e[i], w[i]);
-      if (running && (wave.narrowedIdx !== null || spread <= CFG.narrowRatio * wave.maxSpread) && r[i] > r[i - 2]) {
-        out = { start: s.c[from + wave.start].time, maxSpread: wave.maxSpread };
-      }
-    }
-    s.eps.set(j, out);
-    return out;
-  }
-
-  function structAt(s, k) {
-    const from = Math.max(0, k - TWO.window + 1);
-    const c = s.c.slice(from, k + 1);
-    return { c, i: c.length - 1, atr: s.atr[k], st: analyzeStructure(c, s.e21.slice(from, k + 1), s.atr.slice(from, k + 1)) };
-  }
-
-  // Cấu trúc thường của app: CHỈ CẦN PHÁ CHoCH đúng chiều lệnh, sau khi nhịp mở rộng bắt đầu.
-  // Trả về đỉnh/đáy để đặt SL (trong không gian đã lật) hoặc null.
-  function ordinaryStop(s, k, dir, since) {
-    if (typeof StructureModule === 'undefined' || typeof StructureModule.compute !== 'function') return null;
-    const cfg = typeof StructureModule.getDefaults === 'function'
-      ? StructureModule.getDefaults()
-      : { pivLen: 5, brkMode: 'close', wmaLen: 100, atrLen: 14, smoothLen: 21, bandMult: 2 };
-    const from = Math.max(0, k - TWO.window + 1);
-    const c = s.raw.slice(from, k + 1);
-    if (c.length < 2 * cfg.pivLen + 2) return null;
-    const ms = StructureModule.compute(c, cfg);
-    const choch = ms.chochs[ms.chochs.length - 1];
-    if (!choch || choch.up !== (dir === 1) || c[choch.idx].time < since) return null;
-    // SL: từ đáy (đỉnh) đã xác nhận gần nhất trước CHoCH, lấy điểm xa nhất tới hiện tại
-    const pv = ms.pivots.filter((x) => x.high === (dir !== 1) && x.idx <= choch.idx).pop();
-    let stop = null;
-    for (let i = from + (pv ? pv.idx : choch.idx); i <= k; i++) if (stop === null || s.c[i].low < stop) stop = s.c[i].low;
-    return stop !== null && stop < s.c[k].close ? stop : null;
-  }
-
-  function twoFrameScan(closedByTf, price, px) {
-    const signals = [];
-    const cache = {};
-    const series = (tf, dir) => cache[tf + dir] || (cache[tf + dir] = seriesOf(closedByTf[tf], dir));
-    const pairs = twoFramePairs();
-    Object.keys(pairs).forEach((etf) => {
-      if (!closedByTf[etf]) return;
-      [1, -1].forEach((dir) => {
-        const es = series(etf, dir);
-        const n = es.c.length;
-        const decs = pairs[etf].filter((tf) => closedByTf[tf]).map((tf) => ({ tf, s: series(tf, dir), j: -1 }));
-        const used = new Set();
-        let open = null;
-        for (let k = Math.max(60, n - TWO.look); k < n; k++) {
-          const end = es.c[k].time + TF[etf].sec;
-          if (open) { // đang giữ lệnh: chấm SL/TP rồi dời SL theo cấu trúc khung entry
-            const bar = { time: es.raw[k].time, open: es.raw[k].open, high: es.raw[k].high, low: es.raw[k].low, close: es.raw[k].close };
-            const res = AiPositions.advance(open, [bar], []);
-            open.bars++;
-            open.checkedTo = end; // nến này đã chấm xong, không chấm lại bằng nến M5
-            open.trailTo = end;
-            if (res) { Object.assign(open, res, { r: AiPositions.rAt(open, res.exit) }); open = null; }
-            else {
-              const v = structAt(es, k);
-              if (v.st.trend === 1) {
-                const lvl = (nearestStop(v, v.c[v.i].close).price - CFG.slBufferAtr * v.atr) * dir;
-                if (dir * (lvl - open.sl) > 0 && dir * (es.raw[k].close - lvl) > 0) open.sl = px(lvl);
-              }
-            }
-            continue;
-          }
-          let v = null;
-          for (const d of decs) {
-            while (d.j + 1 < d.s.c.length && d.s.c[d.j + 1].time + TF[d.tf].sec <= end) d.j++;
-            if (d.j < 60) continue;
-            const ep = narrowingAt(d.s, d.j);
-            if (!ep || used.has(`${d.tf}:${ep.start}`)) continue;
-            v = v || structAt(es, k);
-            const P = es.c[k].close;
-            let stop = null;
-            let kind = null;
-            if (v.st.trend === 1 && v.c[v.st.key.idx].time >= ep.start && P > v.st.key.price) { stop = nearestStop(v, P).price; kind = 'hệ thống'; }
-            else { stop = ordinaryStop(es, k, dir, ep.start); kind = 'thường'; }
-            if (stop === null) continue;
-            const atr = es.atr[k];
-            const sl = stop - CFG.slBufferAtr * atr;
-            if (!(P > sl) || P - sl > CFG.maxSlAtr * atr) continue; // SL quá rộng: chờ nến sau
-            
-            const dv = structAt(d.s, d.j);
-            const targets = calcTargets(P, P - sl, v, { v: dv }, { v: { st: { pivots: [] } } }, dir, px).filter((t) => t.r > 0);
-            if (!targets.length) continue;
-            used.add(`${d.tf}:${ep.start}`);
-            const entry = px(P * dir);
-            const stopPx = px(sl * dir);
-            open = {
-              key: `2k-${dir === 1 ? 'buy' : 'sell'}-${d.tf}-${etf}-${ep.start}`, setup: `2k-${d.tf}-${etf}`,
-              side: dir === 1 ? 'buy' : 'sell', tf: etf, decision_tf: d.tf, struct: kind, grade: 'S',
-              entry, sl0: stopPx, sl: stopPx, tps: targets.map((t) => ({ price: t.price, r: t.r })), tp: targets[targets.length - 1].price,
-              trailTf: etf, openedAt: end, filled: true, checkedTo: end, trailTo: end, best: { entry, at: end }, last: entry, mfe: 0, bars: 0,
-            };
-            signals.push(open);
-            break;
-          }
-        }
-      });
-    });
-    return signals.sort((a, b) => a.openedAt - b.openedAt);
-  }
-
   // ===================== TẢI NẾN =====================
   // Độ lệch (giây) của mốc đổi ngày: OANDA/vàng đóng ngày ~21:00 UTC -> +10800; Binance đổi ngày 00:00 UTC -> 0
   const OFFSET = { oanda: 10800, binance: 0 };
@@ -1987,8 +1844,6 @@ function evaluateRow(A, row, dir, mode, price, px, opt = {}) {
     } catch (e) { console.warn('[AI] key_zones lỗi', e); system.key_zones = null; }
     try { system.context = buildContext(system, closedByTf, price, px); }
     catch (e) { console.warn('[AI] context lỗi', e); system.context = null; }
-    try { system.two_frame = twoFrameScan(closedByTf, price, px); }
-    catch (e) { console.warn('[AI] vào sớm 2 khung lỗi', e); system.two_frame = null; }
 
     return {
       symbol,
@@ -2040,6 +1895,6 @@ function evaluateRow(A, row, dir, mode, price, px, opt = {}) {
     TF_SETS,
     CFG,
     MAP,
-    _test: { twoFramePairs, ema, wma, rsiCalc, atrCalc, analyze, analyzeStructure, analyzeBoth, momentum, currentSwing, evaluateSystem, fibonacci, readOrdinaryStructure, aggregate, bucketKey, mirror, priceAtRsi, makePx, rsiWaves, pullbackChain, structHistory, controlRead, buildContext },
+    _test: { ema, wma, rsiCalc, atrCalc, analyze, analyzeStructure, analyzeBoth, momentum, currentSwing, evaluateSystem, fibonacci, readOrdinaryStructure, aggregate, bucketKey, mirror, priceAtRsi, makePx, rsiWaves, pullbackChain, structHistory, controlRead, buildContext },
   };
 })();

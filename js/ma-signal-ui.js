@@ -135,7 +135,7 @@ const MaSignalUI = (function () {
       // ---------- INPUTS ----------
       q('[data-p="inputs"]').innerHTML =
         secTitle('Chế độ') +
-        row('Chế độ tín hiệu BUY/SELL', sel([['breakout', 'Breakout (mặc định)'], ['ma', 'MA Tự Co Giãn']], mode, 'id="masMode"')) +
+        row('Chế độ tín hiệu BUY/SELL', sel([['breakout', 'Breakout (mặc định)'], ['ma', 'MA Tự Co Giãn'], ['two', '2 Khung (quyết định + entry)']], mode, 'id="masMode"')) +
         hint('Tín hiệu vẽ cho mọi lịch sử: mỗi lệnh được mô phỏng từ lúc vào tới lúc thoát rồi mới tìm tín hiệu kế tiếp.') + crow(chk(c.backtest, 'id="inBacktest"'), 'Backtest: cộng tổng R các lệnh trên phần chart đã tải') +
         hint('Hiện bảng ở góc chart: tổng R, số lệnh, tỉ lệ thắng, Profit Factor, Max DD và khoảng thời gian. Kéo chart tải thêm nến cũ thì số liệu tự cập nhật.') +
         secTitle('MACD (xác định phe)') +

@@ -136,7 +136,7 @@ const BreakoutUI = (function () {
       // ---------- INPUTS ----------
       q('[data-p="inputs"]').innerHTML =
         secTitle('Chế độ') +
-        row('Chế độ tín hiệu BUY/SELL', sel([['breakout', 'Breakout (mặc định)'], ['ma', 'MA Tự Co Giãn']], mode, 'id="bkoMode"')) +
+        row('Chế độ tín hiệu BUY/SELL', sel([['breakout', 'Breakout (mặc định)'], ['ma', 'MA Tự Co Giãn'], ['two', '2 Khung (quyết định + entry)']], mode, 'id="bkoMode"')) +
         hint('Chọn "MA Tự Co Giãn" rồi bấm Ok; bấm ⚙ lần nữa để chỉnh các thông số của chế độ đó.') + crow(chk(c.backtest, 'id="inBacktest"'), 'Backtest: cộng tổng R các lệnh trên phần chart đã tải') +
         hint('Hiện bảng ở góc chart: tổng R, số lệnh, tỉ lệ thắng, Profit Factor, Max DD và khoảng thời gian. Kéo chart tải thêm nến cũ thì số liệu tự cập nhật.') +
         secTitle('Vùng breakout') +
