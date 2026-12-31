@@ -227,27 +227,32 @@ lastLayout = layout;
    * ngay khi kích thước container đổi.
    */
   function bindSplitterDrag(el, sp, layout, orientation, chartArea) {
-    let dragging = false;
+    const HOLD_MS = 300;       // thời gian nhấn giữ để mở khóa (tăng nếu vẫn lỡ tay)
+    const MOVE_TOLERANCE = 8;  // px: xê dịch quá mức này khi đang giữ = lướt qua
+
+    let pointerId = null;
+    let armed = false;         // true = đã được phép kéo
+    let holdTimer = null;
+    let startX = 0;
+    let startY = 0;
     let rafPending = false;
     let latestEvent = null;
 
     function applyFromEvent(e) {
       const rect = chartArea.getBoundingClientRect();
-      const clientX = e.touches ? e.touches[0].clientX : e.clientX;
-      const clientY = e.touches ? e.touches[0].clientY : e.clientY;
       const ratios = getRatios(layout, orientation);
 
       if (sp.mode === 'boundary1' || sp.mode === 'boundary2') {
-        const frac = clamp((clientY - rect.top) / rect.height, 0.05, 0.95);
+        const frac = clamp((e.clientY - rect.top) / rect.height, 0.05, 0.95);
         if (sp.mode === 'boundary1') {
           ratios.r1 = clamp(frac, 0.12, (ratios.r2 ?? 0.67) - 0.12);
         } else {
           ratios.r2 = clamp(frac, (ratios.r1 ?? 0.34) + 0.12, 0.88);
         }
       } else if (sp.axis === 'col') {
-        ratios[sp.ratioKey] = clamp((clientX - rect.left) / rect.width, 0.15, 0.85);
+        ratios[sp.ratioKey] = clamp((e.clientX - rect.left) / rect.width, 0.15, 0.85);
       } else {
-        ratios[sp.ratioKey] = clamp((clientY - rect.top) / rect.height, 0.15, 0.85);
+        ratios[sp.ratioKey] = clamp((e.clientY - rect.top) / rect.height, 0.15, 0.85);
       }
 
       saveRatios(layout, orientation, ratios);
@@ -256,8 +261,33 @@ lastLayout = layout;
       chartArea.style.gridTemplateRows = structure.rows;
     }
 
+    function arm() {
+      armed = true;
+      el.classList.add('armed');
+    }
+
+    function finish() {
+      clearTimeout(holdTimer);
+      pointerId = null;
+      armed = false;
+      el.classList.remove('armed');
+      document.body.style.userSelect = '';
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onEnd);
+      window.removeEventListener('pointercancel', onEnd);
+    }
+
+    function onEnd(e) {
+      if (e.pointerId === pointerId) finish();
+    }
+
     function onMove(e) {
-      if (!dragging) return;
+      if (e.pointerId !== pointerId) return;
+      if (!armed) {
+        // Chưa giữ đủ lâu mà đã trượt đi -> bỏ qua lần chạm này
+        if (Math.hypot(e.clientX - startX, e.clientY - startY) > MOVE_TOLERANCE) finish();
+        return;
+      }
       latestEvent = e;
       if (rafPending) return;
       rafPending = true;
@@ -267,21 +297,24 @@ lastLayout = layout;
       });
     }
 
-    function onUp() {
-      if (!dragging) return;
-      dragging = false;
-      document.body.style.userSelect = '';
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-    }
-
     el.addEventListener('pointerdown', (e) => {
-      dragging = true;
+      if (pointerId !== null || e.button !== 0) return;
+      e.preventDefault();
+      pointerId = e.pointerId;
+      startX = e.clientX;
+      startY = e.clientY;
+      latestEvent = null;
       document.body.style.userSelect = 'none';
       window.addEventListener('pointermove', onMove);
-      window.addEventListener('pointerup', onUp);
-      e.preventDefault();
+      window.addEventListener('pointerup', onEnd);
+      window.addEventListener('pointercancel', onEnd);
+
+      if (e.pointerType === 'mouse') arm();
+      else holdTimer = setTimeout(arm, HOLD_MS);
     });
+
+    // Chặn menu hiện ra khi nhấn giữ
+    el.addEventListener('contextmenu', (e) => e.preventDefault());
   }
 
   /** Theo dõi đổi hướng màn hình (resize / xoay thiết bị) và cập nhật Store. */

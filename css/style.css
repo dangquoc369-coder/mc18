@@ -676,8 +676,18 @@ button .icon-svg-inline,
 }
 .grid-splitter-col { cursor: col-resize; touch-action: none; }
 .grid-splitter-row { cursor: row-resize; touch-action: none; }
-.grid-splitter:hover,
-.grid-splitter:active { background: var(--accent-blue); }
+.grid-splitter {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.grid-splitter.armed { background: var(--accent-blue); }
+/* Chỉ sáng khi rê chuột, để chạm lướt trên iPad không làm thanh sáng lên */
+@media (hover: hover) and (pointer: fine) {
+  .grid-splitter:hover { background: var(--accent-blue); }
+}
+/* Đã mở khóa: viền sáng dày hơn để thấy được quanh ngón tay */
+.grid-splitter.armed { box-shadow: 0 0 0 3px var(--accent-blue); }
 
 .grid-splitter-col::before {
   content: '';
